@@ -87,6 +87,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.AutoAwesome
+import com.castlite.phone.cast.CastProtocol
 import com.castlite.phone.data.Playlist
 import com.castlite.phone.data.WatchEntry
 import com.castlite.phone.media.CastMedia
@@ -126,6 +128,7 @@ data class HomeActions(
     val cast: (index: Int) -> Unit = {},
     val openPlayer: () -> Unit = {},
     val openServer: () -> Unit = {},
+    val openExtras: () -> Unit = {},
     val remove: (CastMedia) -> Unit = {},
     val move: (CastMedia, Int) -> Unit = { _, _ -> },
     val clear: () -> Unit = {},
@@ -363,6 +366,7 @@ private fun Header(state: MainUiState, onOpenServer: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DeviceCard(state: MainUiState, actions: HomeActions) {
     val device = state.selectedDevice
@@ -405,8 +409,9 @@ private fun DeviceCard(state: MainUiState, actions: HomeActions) {
         }
         if (device != null) {
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.mirror is MirrorUiState.Idle) SmallChip(Icons.Filled.ScreenShare, "Mirror screen", onClick = actions.mirror)
+                if (device.protocol == CastProtocol.CASTLITE) SmallChip(Icons.Filled.AutoAwesome, "TV extras", onClick = actions.openExtras)
                 if (state.selectedMac != null) SmallChip(Icons.Filled.PowerSettingsNew, "Turn on TV", onClick = actions.wakeTv)
             }
         }

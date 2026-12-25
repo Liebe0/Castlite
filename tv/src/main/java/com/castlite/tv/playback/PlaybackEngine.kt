@@ -272,6 +272,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             is Command.SelectTrack -> selectTrack(command.kind, command.id)
             is Command.SetSubtitleStyle -> setSubtitleStyle(command.style)
             is Command.SetSpeed -> setSpeed(command.speed)
+            is Command.LinkPhone, is Command.SetWeather -> Unit // not about playback; see ReceiverRuntime
         }
     }
 

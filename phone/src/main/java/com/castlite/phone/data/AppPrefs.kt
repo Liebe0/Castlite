@@ -43,6 +43,21 @@ class AppPrefs(context: Context) {
             .orEmpty()
         set(value) = prefs.edit().putString(KEY_MACS, json.encodeToString(MapSerializer(String.serializer(), String.serializer()), value)).apply()
 
+    /** "Pick videos with the TV remote" is switched on. */
+    var browseFromTv: Boolean
+        get() = prefs.getBoolean(KEY_BROWSE, false)
+        set(value) = prefs.edit().putBoolean(KEY_BROWSE, value).apply()
+
+    /** Secret part of the address linked TVs use. */
+    var browseToken: String?
+        get() = prefs.getString(KEY_BROWSE_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_BROWSE_TOKEN, value).apply()
+
+    /** TVs that were given that address. */
+    var linkedTvs: List<CastDevice>
+        get() = prefs.getString(KEY_LINKED, null)?.let { runCatching { json.decodeFromString(ListSerializer(CastDevice.serializer()), it) }.getOrNull() }.orEmpty()
+        set(value) = prefs.edit().putString(KEY_LINKED, json.encodeToString(ListSerializer(CastDevice.serializer()), value)).apply()
+
     var batteryPromptDismissed: Boolean
         get() = prefs.getBoolean(KEY_BATTERY_DISMISSED, false)
         set(value) = prefs.edit().putBoolean(KEY_BATTERY_DISMISSED, value).apply()
@@ -55,5 +70,8 @@ class AppPrefs(context: Context) {
         const val KEY_SLIDESHOW = "slideshow"
         const val KEY_REPEAT = "repeat"
         const val KEY_MACS = "macs"
+        const val KEY_BROWSE = "browse_from_tv"
+        const val KEY_BROWSE_TOKEN = "browse_token"
+        const val KEY_LINKED = "linked_tvs"
     }
 }

@@ -80,6 +80,7 @@ import coil3.compose.AsyncImage
 import com.castlite.protocol.ReceiverState
 import com.castlite.tv.ReceiverInfoState
 import com.castlite.tv.playback.TvUiState
+import com.castlite.protocol.WeatherNow
 import com.castlite.updater.UpdateState
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -105,18 +106,35 @@ fun IdleScreen(
     update: UpdateState = UpdateState.Idle,
     version: String = "",
     ambient: Boolean = false,
+    /** The user's own photos for the background (sent from the phone). */
+    photos: List<java.io.File> = emptyList(),
+    weather: WeatherNow? = null,
+    /** A phone whose videos can be browsed with OK. */
+    phone: String? = null,
 ) {
     val time = rememberSceneTime()
     Box(Modifier.fillMaxSize()) {
-        LivingBackground(time)
+        if (photos.isEmpty()) LivingBackground(time) else PhotoBackdrop(photos, dimmed = !ambient)
         Crossfade(targetState = ambient, animationSpec = tween(1_200), label = "ambient") { isAmbient ->
-            if (isAmbient) AmbientScene(info, update, time) else ConnectLayout(info, lastMessage, update, version, time)
+            when {
+                isAmbient && photos.isNotEmpty() -> PhotoAmbientScene(info, update, weather, time)
+                isAmbient -> AmbientScene(info, update, time, weather)
+                else -> ConnectLayout(info, lastMessage, update, version, time, weather, phone)
+            }
         }
     }
 }
 
 @Composable
-private fun ConnectLayout(info: ReceiverInfoState, lastMessage: String?, update: UpdateState, version: String, time: androidx.compose.runtime.State<Float>) {
+private fun ConnectLayout(
+    info: ReceiverInfoState,
+    lastMessage: String?,
+    update: UpdateState,
+    version: String,
+    time: androidx.compose.runtime.State<Float>,
+    weather: WeatherNow?,
+    phone: String?,
+) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = SafeH, vertical = SafeV)) {
             // Top bar: logo + clock.
@@ -131,6 +149,10 @@ private fun ConnectLayout(info: ReceiverInfoState, lastMessage: String?, update:
                 Spacer(Modifier.weight(1f))
                 UpdatePill(update)
                 Spacer(Modifier.width(20.dp))
+                weather?.let {
+                    Text("${it.symbol} ${it.text}", fontSize = 24.sp, fontWeight = FontWeight.Medium, color = TvPalette.TextSecondary)
+                    Spacer(Modifier.width(20.dp))
+                }
                 Clock()
             }
 
@@ -153,6 +175,10 @@ private fun ConnectLayout(info: ReceiverInfoState, lastMessage: String?, update:
                         fontSize = 22.sp,
                         color = TvPalette.TextSecondary,
                     )
+                    if (phone != null) {
+                        Spacer(Modifier.height(20.dp))
+                        BrowseHint(phone)
+                    }
                     if (lastMessage != null) {
                         Spacer(Modifier.height(20.dp))
                         Text(lastMessage, fontSize = 18.sp, color = TvPalette.Cyan)
@@ -173,6 +199,20 @@ private fun ConnectLayout(info: ReceiverInfoState, lastMessage: String?, update:
                 StepCard(3, Icons.Filled.Tv, "Choose this TV", "or scan the code", Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** "OK  Browse Pixel 8": the linked phone's videos can be picked with the remote. */
+@Composable
+private fun BrowseHint(phone: String) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(TvPalette.Cyan.copy(alpha = 0.14f)).border(1.dp, TvPalette.Cyan.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("OK", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A0D14), modifier = Modifier.clip(RoundedCornerShape(50)).background(TvPalette.Cyan).padding(horizontal = 14.dp, vertical = 5.dp))
+        Spacer(Modifier.width(14.dp))
+        Text("Videos on $phone", fontSize = 19.sp, color = TvPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -267,7 +307,7 @@ private fun AddressCard(info: ReceiverInfoState, modifier: Modifier) {
                 Text("port ${info.port}", fontSize = 16.sp, fontFamily = FontFamily.Monospace, color = TvPalette.Cyan)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (ip != null) "Scan the code with CastLite, or type this address on the phone." else "Connect the TV to Wi-Fi or Ethernet.",
+                    if (ip != null) "Scan with CastLite on the phone. On a computer, open $ip:${info.port} in a browser." else "Connect the TV to Wi-Fi or Ethernet.",
                     fontSize = 15.sp,
                     color = TvPalette.TextSecondary,
                 )
@@ -395,7 +435,7 @@ private fun PlaybackOverlay(ui: TvUiState) {
                 Text(
                     listOfNotNull(
                         if (ui.count > 1) "${ui.index + 1} of ${ui.count}" else null,
-                        ui.phone?.let { "from phone $it" },
+                        ui.phone?.let { if (it == "127.0.0.1") null else "from $it" },
                     ).joinToString("  ·  "),
                     fontSize = 16.sp,
                     color = Color.White.copy(alpha = 0.7f),
@@ -749,7 +789,7 @@ private fun Warning(text: String) {
 }
 
 @Composable
-private fun Spinner(size: Dp = 64.dp) {
+internal fun Spinner(size: Dp = 64.dp) {
     val t = rememberInfiniteTransition(label = "spin")
     val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1_000, easing = LinearEasing)), label = "angle")
     Canvas(Modifier.size(size).rotate(angle)) {

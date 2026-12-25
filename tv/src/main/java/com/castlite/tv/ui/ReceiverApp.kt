@@ -31,6 +31,9 @@ fun ReceiverApp(vm: ReceiverViewModel) {
     val update by vm.updater.state.collectAsStateWithLifecycle()
     val mirror by vm.mirror.collectAsStateWithLifecycle()
     val ambient by vm.ambient.collectAsStateWithLifecycle()
+    val browse by vm.browser.ui.collectAsStateWithLifecycle()
+    val photos by vm.ambientStore.photos.collectAsStateWithLifecycle()
+    val weather by vm.ambientStore.weather.collectAsStateWithLifecycle()
 
     // The TV may still be joining Wi-Fi when the app opens: keep the shown IP fresh.
     LaunchedEffect(Unit) {
@@ -44,7 +47,11 @@ fun ReceiverApp(vm: ReceiverViewModel) {
         val item = ui.item
         when {
             mirror.active -> MirrorScreen(mirror) { modifier -> MirrorSurface(modifier) }
-            item == null -> IdleScreen(info, ui.lastMessage, update, vm.updater.installedVersionName, ambient)
+            item == null && browse.open -> BrowseScreen(browse, vm.browser::thumbUrl)
+            item == null -> IdleScreen(
+                info, ui.lastMessage, update, vm.updater.installedVersionName, ambient,
+                photos = photos, weather = weather, phone = browse.phone.takeIf { browse.reachable },
+            )
             item.type == MediaType.IMAGE -> PhotoScreen(
                 ui = ui,
                 onShown = vm.engine::onImageShown,

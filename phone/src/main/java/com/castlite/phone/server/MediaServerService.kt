@@ -18,6 +18,7 @@ import androidx.media.app.NotificationCompat.MediaStyle
 import com.castlite.phone.CastLiteApp
 import com.castlite.phone.MainActivity
 import com.castlite.phone.R
+import com.castlite.phone.cast.BrowseShare
 import com.castlite.phone.cast.CastManager
 import com.castlite.phone.cast.CastMediaSession
 import com.castlite.phone.cast.CastSession
@@ -108,9 +109,11 @@ class MediaServerService : Service() {
         var lastError: IOException? = null
         repeat(MediaHttpServer.PORT_ATTEMPTS) { attempt ->
             val port = MediaHttpServer.PREFERRED_PORT + attempt
-            val candidate = MediaHttpServer(ContentMediaOpener(contentResolver), port) { uri ->
-                runCatching { contentResolver.openInputStream(android.net.Uri.parse(uri)) }.getOrNull()
-            }
+            val candidate = MediaHttpServer(
+                ContentMediaOpener(contentResolver), port,
+                openSubtitle = { uri -> runCatching { contentResolver.openInputStream(android.net.Uri.parse(uri)) }.getOrNull() },
+                browse = BrowseShare,
+            )
             try {
                 candidate.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 Log.i(TAG, "Media server listening on port $port")
@@ -181,6 +184,7 @@ class MediaServerService : Service() {
             !lan.isConnected -> "Wi-Fi disconnected — the TV can't reach this phone"
             session != null -> "${session.device.name} · ${session.device.protocol.shortLabel} · " +
                 session.status.state.name.lowercase().replaceFirstChar { it.uppercase() }
+            BrowseShare.enabled.value -> "Your TV can browse this phone's videos"
             else -> "Sharing $fileCount file(s) at http://${lan.ipAddress}:$port"
         }
         val builder = NotificationCompat.Builder(this, CastLiteApp.CHANNEL_CASTING)
@@ -230,7 +234,7 @@ class MediaServerService : Service() {
      * otherwise shut down (server, notification, stale session) so nothing lingers.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!CastManager.isBusy) {
+        if (!CastManager.isBusy && !BrowseShare.enabled.value) {
             Log.i(TAG, "App closed and nothing is casting — stopping")
             CastManager.stop()
             stopSelf()

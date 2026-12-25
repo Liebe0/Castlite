@@ -1,9 +1,11 @@
 package com.castlite.tv
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import com.castlite.protocol.AmbientInfo
 import com.castlite.protocol.Command
 import com.castlite.protocol.MediaType
 import com.castlite.protocol.MirrorProtocol
@@ -14,6 +16,8 @@ import com.castlite.protocol.ReceiverProtocol
 import com.castlite.protocol.ReceiverStatus
 import com.castlite.protocol.TunnelProtocol
 import com.castlite.protocol.TunnelServer
+import com.castlite.tv.ambient.AmbientStore
+import com.castlite.tv.browse.PhoneBrowser
 import com.castlite.tv.mirror.MirrorReceiver
 import com.castlite.tv.net.NsdAdvertiser
 import com.castlite.tv.playback.PlaybackEngine
@@ -27,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.IOException
 
 /** Address and health of the receiver, shown on the idle screen. */
@@ -55,6 +60,14 @@ object ReceiverRuntime : ReceiverHandler {
     lateinit var mirror: MirrorReceiver
         private set
 
+    /** Photos and weather of the waiting screen. */
+    lateinit var ambientStore: AmbientStore
+        private set
+
+    /** The videos of a phone that lets this TV browse it. */
+    lateinit var browser: PhoneBrowser
+        private set
+
     private val nsd by lazy { NsdAdvertiser(app) }
     /** Lets a phone behind another router send media (see TunnelProtocol). */
     private val tunnel by lazy { TunnelServer(TunnelProtocol.PORT) { TvLog.log("tunnel", it) } }
@@ -75,6 +88,9 @@ object ReceiverRuntime : ReceiverHandler {
         deviceName = Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
         _info.value = ReceiverInfoState(deviceName, LocalAddress.ipv4())
         engine = PlaybackEngine(app, scope)
+        ambientStore = AmbientStore(File(app.filesDir, "ambient"), app.getSharedPreferences("ambient", Context.MODE_PRIVATE))
+        ambientStore.watchWeather(scope)
+        browser = PhoneBrowser(app.getSharedPreferences("browse", Context.MODE_PRIVATE), scope)
         mirror = MirrorReceiver(
             onConnect = { phone ->
                 // Stop any playback and make sure the mirror screen can be seen.
@@ -155,11 +171,21 @@ object ReceiverRuntime : ReceiverHandler {
         capabilities = DecoderCapabilities.current,
         mirrorPort = MirrorProtocol.PORT,
         tunnelPort = TunnelProtocol.PORT.takeIf { tunnelUp },
+        extras = true,
     )
+
+    override fun ambient(): AmbientInfo = ambientStore.info()
+    override fun addAmbientPhoto(jpeg: ByteArray): AmbientInfo = ambientStore.add(jpeg)
+    override fun clearAmbientPhotos(): AmbientInfo = ambientStore.clear()
 
     override fun status(): ReceiverStatus = engine.status().copy(mirroring = mirror.state.value.active)
 
     override fun handle(command: Command, client: String): ReceiverStatus {
+        when (command) {
+            is Command.LinkPhone -> runBlocking(Dispatchers.Main.immediate) { browser.link(command.name, command.url) }.also { return status() }
+            is Command.SetWeather -> ambientStore.setPlace(command.place).also { return status() }
+            else -> Unit
+        }
         val needsScreen = command is Command.Load && command.items.any { it.type != MediaType.AUDIO }
         if (needsScreen && !activityVisible.value) bringToFront()
         // ExoPlayer may only be touched on the main thread.

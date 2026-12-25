@@ -9,6 +9,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import com.castlite.phone.cast.BrowseShare
 import com.castlite.phone.cast.CastManager
 import com.castlite.phone.data.Playlists
 import com.castlite.phone.data.WatchHistory
@@ -50,6 +51,7 @@ class CastLiteApp : Application(), SingletonImageLoader.Factory {
         Playlists.init(java.io.File(filesDir, "playlists.json"))
         WatchHistory.init(java.io.File(filesDir, "watching.json"))
         CastManager.init(this)
+        BrowseShare.init(this)
         updater.startAutoChecks()
         // A ready update waits until casting and mirroring stop.
         MainScope().launch {

@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.core.content.ContextCompat
 import com.castlite.phone.media.CastMedia
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -61,11 +62,13 @@ import com.castlite.phone.ui.screens.PlayerActions
 import com.castlite.phone.ui.screens.ServerActions
 import com.castlite.phone.ui.screens.ServerScreen
 import com.castlite.phone.ui.screens.ScanScreen
+import com.castlite.phone.ui.screens.TvExtrasActions
+import com.castlite.phone.ui.screens.TvExtrasScreen
 import com.castlite.phone.ui.theme.Palette
 import kotlinx.coroutines.delay
 
 /** The app's screens. Navigation is a simple state machine — a few screens don't need a nav library. */
-enum class Screen { HOME, DEVICES, PLAYER, SERVER, SCAN, LIBRARY }
+enum class Screen { HOME, DEVICES, PLAYER, SERVER, SCAN, LIBRARY, EXTRAS }
 
 /** MIME filters for the system picker: video, photos and audio; multiple selection allowed. */
 private val PICKER_TYPES = arrayOf("video/*", "image/*", "audio/*")
@@ -180,6 +183,7 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                         dismissResume = vm::dismissResume,
                         openPlayer = { screen = Screen.PLAYER },
                         openServer = { screen = Screen.SERVER },
+                        openExtras = { screen = Screen.EXTRAS },
                         remove = vm::remove,
                         move = vm::move,
                         clear = vm::clearQueue,
@@ -245,7 +249,14 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                 Screen.LIBRARY -> {
                     val libraryVm: LibraryViewModel = viewModel()
                     val libraryState by libraryVm.state.collectAsStateWithLifecycle()
-                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { libraryVm.refresh() }
+                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+                        libraryVm.refresh()
+                        // After two refusals Android shows no dialog any more: only its settings help.
+                        if (result.values.none { it }) {
+                            vm.showMessage("Allow photos, videos and music for CastLite here")
+                            context.tryStart(PowerChecks.appSettings(context))
+                        }
+                    }
                     // Also picks up new files, and a permission given in system settings.
                     LifecycleResumeEffect(Unit) {
                         libraryVm.refresh()
@@ -265,6 +276,27 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                             clearSelection = libraryVm::clearSelection,
                             addToQueue = { vm.addFromLibrary(it, cast = false); libraryVm.clearSelection(); screen = Screen.HOME },
                             castNow = { vm.addFromLibrary(it, cast = true) { screen = Screen.PLAYER }; libraryVm.clearSelection(); screen = Screen.HOME },
+                        ),
+                    )
+                }
+
+                Screen.EXTRAS -> {
+                    val extrasVm: TvExtrasViewModel = viewModel()
+                    val extras by extrasVm.state.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { extrasVm.refresh() }
+                    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(60)) { extrasVm.addPhotos(it) }
+                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { extrasVm.setBrowse(true) }
+                    TvExtrasScreen(
+                        state = extras,
+                        actions = TvExtrasActions(
+                            back = { screen = Screen.HOME },
+                            retry = extrasVm::refresh,
+                            setBrowse = { on -> if (on && !extrasVm.canSeeVideos) permission.launch(PhoneLibrary.permissionsToAsk()) else extrasVm.setBrowse(on) },
+                            addPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            clearPhotos = extrasVm::clearPhotos,
+                            setTown = extrasVm::setTown,
+                            setPlace = extrasVm::setPlace,
+                            copy = { text -> context.copyToClipboard(text); vm.showMessage("Address copied") },
                         ),
                     )
                 }

@@ -1,5 +1,9 @@
 package com.castlite.tv.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -37,13 +42,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.castlite.tv.ReceiverInfoState
+import com.castlite.protocol.WeatherNow
 import com.castlite.updater.UpdateState
 import kotlinx.coroutines.delay
+import coil3.compose.AsyncImage
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -189,7 +198,7 @@ fun CastWaves(time: State<Float>, modifier: Modifier = Modifier, color: Color = 
  * whole group wanders a few dozen pixels over minutes (burn-in protection on OLED TVs).
  */
 @Composable
-fun AmbientScene(info: ReceiverInfoState, update: UpdateState, time: State<Float>) {
+fun AmbientScene(info: ReceiverInfoState, update: UpdateState, time: State<Float>, weather: WeatherNow? = null) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -216,7 +225,7 @@ fun AmbientScene(info: ReceiverInfoState, update: UpdateState, time: State<Float
                 ),
             )
             Text(
-                SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now)),
+                listOfNotNull(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now)), weather?.let { "${it.symbol} ${it.text} ${it.label}" }).joinToString("   ·   "),
                 fontSize = 28.sp,
                 color = TvPalette.TextSecondary,
                 fontWeight = FontWeight.Normal,
@@ -227,6 +236,73 @@ fun AmbientScene(info: ReceiverInfoState, update: UpdateState, time: State<Float
                 Spacer(Modifier.height(20.dp))
                 UpdatePill(update)
             }
+        }
+    }
+}
+
+/** The user's photos, changing every [PHOTO_MS] with a slow zoom. [dimmed] keeps text on top readable. */
+@Composable
+fun PhotoBackdrop(photos: List<File>, dimmed: Boolean) {
+    var index by remember { mutableIntStateOf(0) }
+    LaunchedEffect(photos) {
+        while (true) {
+            delay(PHOTO_MS)
+            index++
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Crossfade(targetState = photos[index % photos.size], animationSpec = tween(2_000), label = "photo") { photo ->
+            val zoom = remember(photo) { Animatable(1f) }
+            LaunchedEffect(photo) { zoom.animateTo(1.08f, tween((PHOTO_MS + 2_000).toInt(), easing = LinearEasing)) }
+            AsyncImage(
+                photo,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value },
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                if (dimmed) Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.62f)))
+                else Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f)),
+            ),
+        )
+    }
+}
+
+private const val PHOTO_MS = 20_000L
+
+/** Ambient mode over the user's photos: time, date and weather in a corner, out of the picture's way. */
+@Composable
+fun PhotoAmbientScene(info: ReceiverInfoState, update: UpdateState, weather: WeatherNow?, time: State<Float>) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(10_000)
+        }
+    }
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 56.dp, vertical = 40.dp).graphicsLayer {
+            translationX = 14.dp.toPx() * sin(time.value / 97f)
+            translationY = 10.dp.toPx() * cos(time.value / 131f)
+        },
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), fontSize = 104.sp, fontWeight = FontWeight.Light, color = Color.White, letterSpacing = (-2).sp, lineHeight = 108.sp)
+            Text(
+                listOfNotNull(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now)), weather?.let { "${it.symbol} ${it.text} ${it.label}" }).joinToString("   ·   "),
+                fontSize = 24.sp,
+                color = Color.White.copy(alpha = 0.85f),
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (update is UpdateState.ReadyToInstall || update is UpdateState.NeedsPermission) {
+                UpdatePill(update)
+                Spacer(Modifier.height(10.dp))
+            }
+            Text("CastLite · ${info.ipAddress ?: "no network"}", fontSize = 16.sp, color = Color.White.copy(alpha = 0.6f))
         }
     }
 }

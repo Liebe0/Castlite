@@ -22,9 +22,13 @@ import java.util.logging.Logger
 class MediaHttpServer(
     private val opener: MediaOpener,
     port: Int,
+    /** The video list for a linked TV's remote, if that's switched on. */
+    browse: BrowseSource? = null,
     /** Opens a subtitle file (content:// URI string); null if unreadable. */
     private val openSubtitle: (String) -> InputStream? = { null },
 ) : NanoHTTPD(port) {
+
+    private val browseRoutes = browse?.let(::BrowseRoutes)
 
     init {
         // NanoHTTPD logs every client disconnect (TVs probe and drop connections all the
@@ -32,7 +36,20 @@ class MediaHttpServer(
         Logger.getLogger(NanoHTTPD::class.java.name).level = Level.OFF
     }
 
+    /** Nothing to gain for media, and NanoHTTPD's compression breaks empty replies. */
+    override fun useGzipWhenAccepted(r: Response): Boolean = false
+
     override fun serve(session: IHTTPSession): Response {
+        // Not recorded: the TV asks "still there?" all the time, which must neither keep the
+        // phone awake nor put the secret address into the diagnostics log.
+        if (browseRoutes != null && session.uri.orEmpty().startsWith("/tv/")) {
+            return try {
+                browseRoutes.serve(session)
+            } catch (e: Exception) {
+                Log.e(TAG, "Browse request failed", e)
+                text(Response.Status.INTERNAL_ERROR, "The phone had a problem: ${e.message}")
+            }
+        }
         val response = try {
             route(session)
         } catch (e: Exception) {
