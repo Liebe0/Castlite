@@ -17,7 +17,7 @@ plugins {
  */
 val ciRunNumber: Int? = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
 extra["castliteVersionCode"] = if (ciRunNumber != null) 100 + ciRunNumber else 3
-extra["castliteVersionName"] = if (ciRunNumber != null) "1.1.$ciRunNumber" else "1.1.0-dev"
+extra["castliteVersionName"] = if (ciRunNumber != null) "1.2.$ciRunNumber" else "1.2.0-dev"
 
 /** Where the apps look for updates: the newest GitHub release of this repository. */
 val updateRepo: String = providers.gradleProperty("castlite.updateRepo").orNull

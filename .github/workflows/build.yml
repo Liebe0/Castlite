@@ -1,7 +1,7 @@
 name: Build APKs
 
 # On every push / PR: run all tests, render UI screenshots and build the phone and TV
-# APKs. On pushes it also publishes a GitHub Release ("CastLite 1.1.<run>") with both
+# APKs. On pushes it also publishes a GitHub Release ("CastLite 1.2.<run>") with both
 # APKs and update.json — the installed apps check that release and update themselves.
 on:
   push:
@@ -37,7 +37,8 @@ jobs:
         run: ./gradlew --stacktrace :protocol:test :updater:testDebugUnitTest :phone:recordPaparazziDebug :tv:recordPaparazziDebug
 
       # versionCode = 100 + run number (read from GITHUB_RUN_NUMBER in build.gradle.kts).
-      # Release builds (not debuggable = faster), signed with the same key as before.
+      # Release builds (not debuggable = faster). Gradle signs them with the public key in
+      # keystore/; the next step hands them over to the private one.
       - name: Build release APKs
         run: ./gradlew --stacktrace :phone:assembleRelease :tv:assembleRelease
 
@@ -46,6 +47,21 @@ jobs:
           mkdir -p out
           cp phone/build/outputs/apk/release/phone-release.apk out/CastLite-phone.apk
           cp tv/build/outputs/apk/release/tv-release.apk out/CastLite-TV.apk
+
+      # Private key from the repository secret SIGNING_KEY (see README, "Signing"). Pull
+      # requests don't get secrets; their APKs keep the public signature and aren't released.
+      - name: Sign with the private key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = push ]; then
+            # Once a release used the private key, never go back: phones would refuse it.
+            LIVE="$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update.json" | jq -r '.signedWith // "public"' || echo public)"
+            if [ "$LIVE" = private ]; then export REQUIRE_KEY=1; fi
+          fi
+          for apk in out/*.apk; do scripts/sign-release.sh "$apk"; done
+          if [ -n "$SIGNING_KEY" ]; then echo "SIGNED_WITH=private" >> "$GITHUB_ENV"; else echo "SIGNED_WITH=public" >> "$GITHUB_ENV"; fi
 
       - name: Upload phone APK
         uses: actions/upload-artifact@v4
@@ -79,7 +95,7 @@ jobs:
           set -euo pipefail
           RUN="${GITHUB_RUN_NUMBER}"
           CODE=$((100 + RUN))
-          NAME="1.1.${RUN}"
+          NAME="1.2.${RUN}"
           TAG="build-${RUN}"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           asset() {
@@ -91,9 +107,10 @@ jobs:
           NOTES="$(git log -1 --pretty=%s)"
           jq -n --argjson code "$CODE" --arg name "$NAME" --arg notes "$NOTES" \
                 --arg commit "${GITHUB_SHA::7}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --arg signed "${SIGNED_WITH}" \
                 --argjson phone "$(asset CastLite-phone.apk)" --argjson tv "$(asset CastLite-TV.apk)" \
                 '{versionCode: $code, versionName: $name, notes: $notes, commit: $commit,
-                  publishedAt: $at, phone: $phone, tv: $tv}' > out/update.json
+                  publishedAt: $at, signedWith: $signed, phone: $phone, tv: $tv}' > out/update.json
           cat out/update.json
           gh release create "$TAG" out/CastLite-phone.apk out/CastLite-TV.apk out/update.json \
             --title "CastLite $NAME" \
