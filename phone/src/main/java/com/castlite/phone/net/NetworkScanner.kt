@@ -37,7 +37,8 @@ class NetworkScanner(context: Context) {
 
     private val lan = LanMonitor(context.applicationContext)
 
-    data class Result(val devices: List<CastDevice>, val networks: List<String>)
+    /** [route]: the routers between the phone and the internet; recognises this network again. */
+    data class Result(val devices: List<CastDevice>, val networks: List<String>, val route: List<String> = emptyList())
 
     suspend fun scan(onProgress: (String) -> Unit = {}): Result = withContext(Dispatchers.IO) {
         val phoneIp = lan.current().ipAddress ?: return@withContext Result(emptyList(), emptyList())
@@ -73,7 +74,7 @@ class NetworkScanner(context: Context) {
             .map { it.copy(otherRouter = !Subnets.sameSubnet(it.host, phoneIp, prefix)) }
             .sortedWith(compareBy({ it.otherRouter }, { it.name.lowercase() }))
         Diag.log("scan", "Found ${devices.size}: ${devices.joinToString { "${it.name} ${it.host} ${it.protocol.shortLabel}" }}")
-        Result(devices, targets)
+        Result(devices, targets, hops)
     }
 
     private suspend fun scanCastLite(hosts: List<String>, found: MutableMap<String, CastDevice>) = coroutineScope {

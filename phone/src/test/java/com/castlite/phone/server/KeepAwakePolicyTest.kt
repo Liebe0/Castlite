@@ -30,9 +30,18 @@ class KeepAwakePolicyTest {
         assertTrue(AutoResume.shouldCheck(wifiA, wifiB)) // new address
     }
 
+    @Test fun movingToAnotherRoutersWifiChangesTheAddress() {
+        // Between the two networks the phone is briefly offline; that must not hide the change.
+        assertTrue(AutoResume.shouldCheck(LanStatus.Disconnected, wifiB))
+        assertTrue(AutoResume.addressChanged(lastAddress = wifiA.ipAddress, current = wifiB))
+        assertFalse(AutoResume.addressChanged(lastAddress = wifiA.ipAddress, current = wifiA))
+        assertFalse(AutoResume.addressChanged(lastAddress = null, current = wifiA))
+    }
+
     @Test fun resumeWhenUrlsBrokeOrTvFailed() {
         assertTrue(AutoResume.shouldResume(addressChanged = true, state = PlayerState.PLAYING))
         assertTrue(AutoResume.shouldResume(addressChanged = false, state = PlayerState.ERROR))
+        assertFalse("finished: don't start it again", AutoResume.shouldResume(addressChanged = true, state = PlayerState.ENDED))
         // Same address and the TV played on from its buffer: leave it alone.
         assertFalse(AutoResume.shouldResume(addressChanged = false, state = PlayerState.PLAYING))
         assertFalse(AutoResume.shouldResume(addressChanged = false, state = PlayerState.PAUSED))

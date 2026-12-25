@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.castlite.protocol.Command
 import com.castlite.protocol.MediaType
 import com.castlite.protocol.QueueItem
+import com.castlite.protocol.ReceiverState
 import com.castlite.protocol.SubtitleStyle
 import com.castlite.protocol.TrackKind
 import com.castlite.protocol.TunnelClient
@@ -209,6 +210,32 @@ class PlaybackEngineSeekTest {
         assertNotNull(engine.ui.value.item)
         engine.stop()
         assertEquals("the next cast is normal speed", 1f, engine.status().speed)
+    }
+
+    @Test fun pausingWhileReconnectingStaysPaused() {
+        serve("seek.mp4")
+        engine = PlaybackEngine(ApplicationProvider.getApplicationContext<Context>(), CoroutineScope(Dispatchers.Main.immediate))
+        engine.execute(Command.Load(listOf(QueueItem("http://127.0.0.1:1/gone.mp4", "Gone", "video/mp4", MediaType.VIDEO))), "phone")
+        RobolectricUtil.runMainLooperUntil({ engine.ui.value.warning?.startsWith("Reconnecting") == true }, 60_000, androidx.media3.common.util.Clock.DEFAULT)
+        engine.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(ReceiverState.PAUSED, engine.status().state)
+        RobolectricUtil.runMainLooperUntil { engine.player.playbackState == Player.STATE_BUFFERING } // it tries again…
+        assertFalse("…but doesn't start by itself", engine.player.playWhenReady)
+        assertEquals(ReceiverState.PAUSED, engine.status().state)
+        engine.execute(Command.Play, "phone")
+        assertTrue(engine.player.playWhenReady)
+        assertEquals(ReceiverState.LOADING, engine.status().state)
+    }
+
+    @Test fun boxesWithFixedVolumeStillReportAndChangeIt() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        engine = PlaybackEngine(context, CoroutineScope(Dispatchers.Main.immediate), isVolumeFixed = { true })
+        engine.execute(Command.Load(listOf(QueueItem(serve("seek.mp4"), "Test", "video/mp4", MediaType.VIDEO, 150_000))), "phone")
+        assertEquals("the phone shows a volume bar", 100, engine.status().volumePercent)
+        engine.execute(Command.SetVolume(40), "phone")
+        assertEquals(0.4f, engine.player.volume, 0.01f)
+        engine.stop()
+        assertEquals(40, engine.status().volumePercent)
     }
 
     @Test fun seekBeyondTheBufferFetchesThatPartOfTheFile() {

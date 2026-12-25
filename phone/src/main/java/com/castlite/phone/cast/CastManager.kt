@@ -8,7 +8,6 @@ import com.castlite.phone.data.AppPrefs
 import com.castlite.phone.data.ResumeStore
 import com.castlite.phone.data.WatchHistory
 import com.castlite.phone.diagnostics.Diag
-import com.castlite.phone.media.MediaKind
 import com.castlite.phone.media.TvSupport
 import com.castlite.phone.net.WakeOnLan
 import com.castlite.protocol.ReceiverClient
@@ -45,17 +44,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 object AutoResume {
     /** True when we went from no network to a network, or our IP address changed. */
     fun shouldCheck(previous: LanStatus?, current: LanStatus): Boolean =
-        previous != null && current.isConnected && (!previous.isConnected || addressChanged(previous, current))
+        previous != null && current.isConnected && (!previous.isConnected || previous.ipAddress != current.ipAddress)
 
-    fun addressChanged(previous: LanStatus?, current: LanStatus): Boolean =
-        previous?.ipAddress != null && current.ipAddress != null && previous.ipAddress != current.ipAddress
+    /**
+     * @param lastAddress the phone's address when it was last connected. (Between two
+     *   networks there is a moment without any, so comparing with the previous reading
+     *   would miss the change.)
+     */
+    fun addressChanged(lastAddress: String?, current: LanStatus): Boolean =
+        lastAddress != null && current.ipAddress != null && lastAddress != current.ipAddress
 
     /**
      * A new address breaks every media URL the TV has, so always resend. Otherwise only
      * resend if the TV actually lost the stream (it may have played on from its buffer).
      */
     fun shouldResume(addressChanged: Boolean, state: PlayerState): Boolean =
-        addressChanged || state == PlayerState.ERROR
+        state != PlayerState.ENDED && state != PlayerState.IDLE && (addressChanged || state == PlayerState.ERROR)
 }
 
 /** The current casting session: which TV(s), what was sent, and what the TV reports. */
@@ -130,6 +134,11 @@ object CastManager {
     private var controller: CastController? = null
     private var extraControllers: List<CastController> = emptyList()
     private var statusJob: Job? = null
+    /** The running cast: connecting, then following the TV. */
+    private var castJob: Job? = null
+    private var tracker: WatchTracker? = null
+    /** The phone's address changed while the TV was paused: its links are dead until re-sent. */
+    private var resendOnPlay = false
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -167,7 +176,8 @@ object CastManager {
         }
 
     fun select(device: CastDevice) {
-        if (_selected.value?.id != device.id) endSession(stopTv = false)
+        // Still connecting to the other TV? Then don't let it start playing there.
+        if (_selected.value?.id != device.id) endSession(stopTv = _session.value?.status?.state == PlayerState.CONNECTING)
         _selected.value = device
         _extraDevices.value = _extraDevices.value.filterNot { it.id == device.id }
         prefs.lastDevice = device
@@ -253,6 +263,12 @@ object CastManager {
     /** Saved position for "Resume from …?" (0 = none). */
     fun resumePositionFor(media: CastMedia): Long = if (media.isRemote) 0 else resume.get(media.contentUri)
 
+    private fun remember(save: WatchTracker.Action.Save) {
+        resume.save(save.media.contentUri, save.positionMs, save.durationMs)
+        if (resume.get(save.media.contentUri) > 0) WatchHistory.update(save.media, save.positionMs, save.durationMs, System.currentTimeMillis())
+        else WatchHistory.remove(save.media.contentUri)
+    }
+
     /** Finished, or removed from "Continue watching": start from the beginning next time. */
     fun forgetPosition(media: CastMedia) {
         resume.clear(media.contentUri)
@@ -285,10 +301,13 @@ object CastManager {
         if (items.isEmpty()) return emit("Add some media first")
         val extras = _extraDevices.value
 
-        scope.launch {
+        castJob?.cancel()
+        castJob = scope.launch {
             releaseController()
+            resendOnPlay = false
             val index = startIndex.coerceIn(items.indices)
-            _session.value = CastSession(device, items, PlaybackStatus(PlayerState.CONNECTING, index = index), extraDevices = extras)
+            val watch = WatchTracker(items, index, startPositionMs).also { tracker = it }
+            _session.value = CastSession(device, items, PlaybackStatus(PlayerState.CONNECTING, index = index, positionMs = startPositionMs), extraDevices = extras)
             try {
                 val port = ensureServer()
                 val ip = LanMonitor(app).current().ipAddress
@@ -308,8 +327,6 @@ object CastManager {
 
                 val c = CastControllerFactory.create(device, scope)
                 controller = c
-                var lastIndex = index
-                var lastSave = 0L
                 val endPolicy = SessionEndPolicy()
                 statusJob = launch {
                     c.status.collect { st ->
@@ -322,24 +339,13 @@ object CastManager {
                             return@collect
                         }
                         if (st.state == PlayerState.ENDED) scheduleEndCheck(c, endPolicy)
-                        val session = _session.value
-                        // Resume positions: remember where long videos/songs are; forget finished ones.
-                        if (session != null) {
-                            if (st.index != lastIndex && st.state != PlayerState.ERROR) session.queue.getOrNull(lastIndex)?.let { forgetPosition(it) }
-                            val cur = session.queue.getOrNull(st.index)
-                            if (cur != null && !cur.isRemote && cur.kind != MediaKind.IMAGE) {
-                                val now = System.currentTimeMillis()
-                                if (st.state == PlayerState.ENDED) forgetPosition(cur)
-                                else if (now - lastSave > 5_000 && (st.state == PlayerState.PLAYING || st.state == PlayerState.PAUSED)) {
-                                    resume.save(cur.contentUri, st.positionMs, st.durationMs)
-                                    if (resume.get(cur.contentUri) > 0) WatchHistory.update(cur, st.positionMs, st.durationMs, now)
-                                    else WatchHistory.remove(cur.contentUri)
-                                    lastSave = now
-                                }
-                            }
+                        for (action in watch.onStatus(st, System.currentTimeMillis())) when (action) {
+                            is WatchTracker.Action.Forget -> forgetPosition(action.media)
+                            is WatchTracker.Action.Save -> remember(action)
                         }
-                        lastIndex = st.index
-                        _session.update { it?.copy(status = st) }
+                        // A TV that finished reports no item; keep showing the one that ended.
+                        val shown = if (st.state == PlayerState.ENDED) st.copy(index = watch.currentIndex) else st
+                        _session.update { it?.copy(status = shown) }
                     }
                 }
                 // Other TVs start in parallel; their problems don't stop the main one.
@@ -423,14 +429,16 @@ object CastManager {
     /** Re-sends the current item at its last position (after Wi-Fi came back, an error, ...). */
     fun retry() {
         val s = _session.value ?: return cast()
-        cast(s.status.index, s.status.positionMs)
+        // The queue on the phone may have been sorted differently since: look for the same file.
+        val index = MediaLibrary.items.value.indexOfFirst { it.id == s.current?.id }.takeIf { it >= 0 } ?: s.status.index
+        cast(index, tracker?.retryPosition(s.status.positionMs) ?: s.status.positionMs)
     }
 
     fun togglePlayPause() {
         val state = _session.value?.status?.state ?: return
         when (state) {
             PlayerState.PLAYING, PlayerState.LOADING -> command(allTvs = true) { pause() }
-            PlayerState.PAUSED -> command(allTvs = true) { play() }
+            PlayerState.PAUSED -> if (resendOnPlay) retry() else command(allTvs = true) { play() }
             PlayerState.ENDED, PlayerState.IDLE -> cast(0)
             PlayerState.ERROR -> retry()
             PlayerState.CONNECTING -> Unit
@@ -440,7 +448,7 @@ object CastManager {
     /** Explicit play/pause for the lock screen, headset buttons and notification. */
     fun play() {
         when (_session.value?.status?.state ?: return) {
-            PlayerState.PAUSED -> command(allTvs = true) { play() }
+            PlayerState.PAUSED -> if (resendOnPlay) retry() else command(allTvs = true) { play() }
             PlayerState.ENDED, PlayerState.IDLE -> cast(0)
             PlayerState.ERROR -> retry()
             else -> Unit
@@ -472,9 +480,19 @@ object CastManager {
             sleepJob?.cancel()
         }
         val all = listOfNotNull(controller) + extraControllers
+        val connecting = castJob
+        castJob = null
+        connecting?.cancel()
         releaseController()
         _session.value = null
-        if (stopTv) all.forEach { c -> scope.launch { runCatching { c.stop() } } }
+        tracker = null
+        if (stopTv) all.forEach { c ->
+            scope.launch {
+                // If the video is being sent right now, "stop" must arrive after it.
+                withTimeoutOrNull(15_000) { connecting?.join() }
+                runCatching { c.stop() }
+            }
+        }
     }
 
     private fun releaseController() {
@@ -537,6 +555,7 @@ object CastManager {
     private fun watchWifi() {
         scope.launch {
             var previous: LanStatus? = null
+            var lastAddress: String? = null
             LanMonitor(app).status.collect { lan ->
                 Diag.log("wifi", "${lan.kind} ${lan.ipAddress ?: "-"}")
                 val s = _session.value
@@ -544,12 +563,14 @@ object CastManager {
                     it?.copy(networkProblem = if (lan.isConnected) null else "Wi-Fi disconnected. Casting resumes automatically when it's back.")
                 }
                 if (AutoResume.shouldCheck(previous, lan) && s != null) {
-                    val addressChanged = AutoResume.addressChanged(previous, lan)
+                    val addressChanged = AutoResume.addressChanged(lastAddress, lan)
                     scope.launch {
                         // Give the TV a moment: if it simply kept playing, polling shows that.
                         delay(AUTO_RESUME_DELAY_MS)
                         val now = _session.value ?: return@launch
-                        if (now.device.id == s.device.id && AutoResume.shouldResume(addressChanged, now.status.state)) {
+                        if (addressChanged && now.status.state == PlayerState.PAUSED) {
+                            resendOnPlay = true // don't start playing by itself; Play sends it again
+                        } else if (now.device.id == s.device.id && AutoResume.shouldResume(addressChanged, now.status.state)) {
                             Log.i(TAG, "Wi-Fi back (address changed: $addressChanged) — resuming")
                             emit("Wi-Fi is back — resuming on ${now.device.name}")
                             retry()
@@ -557,6 +578,7 @@ object CastManager {
                     }
                 }
                 previous = lan
+                lan.ipAddress?.let { lastAddress = it }
             }
         }
     }

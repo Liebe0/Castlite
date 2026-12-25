@@ -37,7 +37,7 @@ class InstallResultReceiver : BroadcastReceiver() {
         }
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         Log.i(TAG, "Install finished: status=$status $message")
-        updater?.onInstallFinished(status, message, version)
+        updater?.onInstallFinished(status, message, version, intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))
     }
 
     companion object {

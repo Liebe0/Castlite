@@ -84,8 +84,7 @@ class AppUpdater(
     private var periodicJob: Job? = null
     /** The user cancelled the system install dialog for this version: don't nag until they ask. */
     private var declinedVersion: Long = -1
-    /** When the current install was handed to Android (0 = none in progress). */
-    private var installStartedMs = 0L
+    private val install = InstallTracker()
     @Volatile private var visible = false
     private var hiddenAtMs = 0L
     private var lastError: String? = null
@@ -191,7 +190,7 @@ class AppUpdater(
     /** Installs the downloaded update if the app says it's a good moment. */
     fun installIfReady(userInitiated: Boolean = false) {
         val (manifest, file) = pending ?: return
-        if (installInProgress()) return
+        if (!install.mayStart(now(), userInitiated)) return
         val allowed = InstallGate.allowed(
             userInitiated = userInitiated,
             appIdle = canInstallNow(),
@@ -206,7 +205,9 @@ class AppUpdater(
             return
         }
         _state.value = UpdateState.Installing(manifest.versionName)
-        installStartedMs = now()
+        val lost = install.sessionId
+        install.start(now())
+        if (lost > 0) runCatching { app.packageManager.packageInstaller.abandonSession(lost) }
         // Read by the new version (UpdatedReceiver): reopen the app only if it was on screen.
         prefs.edit().putBoolean(KEY_REOPEN, visible).commit()
         Log.i(TAG, "Installing ${manifest.versionName} (on screen: $visible)")
@@ -215,7 +216,7 @@ class AppUpdater(
                 withContext(Dispatchers.IO) { commit(file, manifest.versionCode) }
             } catch (e: Exception) {
                 Log.w(TAG, "Install failed", e)
-                installStartedMs = 0
+                install.finish(-1)
                 _state.value = UpdateState.Failed("Couldn't install the update: ${e.message}")
             }
         }
@@ -252,6 +253,7 @@ class AppUpdater(
             }
         }
         val sessionId = installer.createSession(params)
+        install.onSession(sessionId)
         installer.openSession(sessionId).use { session ->
             apk.inputStream().use { input ->
                 session.openWrite("base.apk", 0, apk.length()).use { out ->
@@ -284,6 +286,7 @@ class AppUpdater(
         if (visible) {
             try {
                 app.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                install.onDialog()
                 // If the dialog is closed without an answer, "press OK" can bring it back.
                 _state.value = UpdateState.ReadyToInstall(name)
                 return true
@@ -291,14 +294,14 @@ class AppUpdater(
                 Log.w(TAG, "Couldn't show the install dialog", e)
             }
         }
+        install.finish(sessionId)
         if (sessionId > 0) runCatching { app.packageManager.packageInstaller.abandonSession(sessionId) }
-        installStartedMs = 0
         _state.value = UpdateState.ReadyToInstall(name)
         return false
     }
 
-    internal fun onInstallFinished(status: Int, message: String?, versionCode: Long) {
-        installStartedMs = 0
+    internal fun onInstallFinished(status: Int, message: String?, versionCode: Long, sessionId: Int = -1) {
+        if (!install.finish(sessionId)) return // an attempt the user already replaced
         val name = pending?.first?.versionName ?: "update"
         _state.value = when (status) {
             PackageInstaller.STATUS_SUCCESS -> UpdateState.UpToDate(now())
@@ -312,7 +315,7 @@ class AppUpdater(
     }
 
     /** A dialog may still be open for a while; after that, assume it was dismissed. */
-    private fun installInProgress(): Boolean = installStartedMs > 0 && now() - installStartedMs < INSTALL_TIMEOUT_MS
+    private fun installInProgress(): Boolean = install.inProgress(now())
 
     private fun silentInstallPossible(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && prefs.getLong(KEY_SILENT_REFUSED, -1) != installedVersionCode
@@ -343,7 +346,6 @@ class AppUpdater(
     companion object {
         private const val TAG = "AppUpdater"
         private const val TICK_MS = 60_000L
-        private const val INSTALL_TIMEOUT_MS = 10 * 60_000L
         internal const val PREFS = "castlite_updater"
         /** Written before installing: was the app on screen (so the new version reopens it)? */
         internal const val KEY_REOPEN = "reopen_after_update"

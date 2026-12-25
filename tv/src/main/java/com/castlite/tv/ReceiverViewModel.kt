@@ -68,7 +68,7 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
         lastInputMs = System.currentTimeMillis()
         if (!_ambient.value) return false
         _ambient.value = false
-        return true
+        return engine.ui.value.isIdle // a cast that just started: the key is meant for it
     }
 
     fun onScreenVisible() {

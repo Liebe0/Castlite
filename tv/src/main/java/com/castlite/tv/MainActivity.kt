@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // The first key in ambient mode only wakes the screen (its release is swallowed too).
-        if (event.action == KeyEvent.ACTION_DOWN && vm.onUserInput()) {
+        if (event.action == KeyEvent.ACTION_DOWN && vm.onUserInput() && event.keyCode !in VOLUME_KEYS) {
             swallowKeyUp = event.keyCode
             return true
         }
@@ -95,5 +95,9 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private companion object {
+        val VOLUME_KEYS = setOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)
     }
 }

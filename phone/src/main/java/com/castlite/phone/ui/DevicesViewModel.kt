@@ -9,7 +9,9 @@ import com.castlite.phone.cast.DeviceRepository
 import com.castlite.phone.cast.receiver.ReceiverDiscovery
 import com.castlite.phone.net.LanMonitor
 import com.castlite.phone.net.LanStatus
+import com.castlite.phone.data.AppPrefs
 import com.castlite.phone.net.NetworkScanner
+import com.castlite.phone.net.RouteTracer
 import com.castlite.phone.net.Subnets
 import com.castlite.phone.net.WakeOnLan
 import com.castlite.protocol.ReceiverProtocol
@@ -19,7 +21,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 /** State of the "Enter TV IP" dialog. */
@@ -48,6 +52,7 @@ data class RouterScan(val running: Boolean = false, val message: String? = null)
 class DevicesViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository = DeviceRepository(app)
+    private val prefs = AppPrefs(app)
     private val manual = MutableStateFlow<ManualEntry>(ManualEntry.Hidden)
     private val scan = MutableStateFlow(RouterScan())
 
@@ -62,14 +67,16 @@ class DevicesViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000), DevicesUiState())
 
     init {
-        // Once per network per app run, look past the phone's router automatically.
+        // Searches by itself only at home: where the user searched before, recognised by its
+        // chain of routers. Scanning a hotel's or an office's network unasked would be rude.
         viewModelScope.launch {
+            val known = prefs.searchedRoutes
+            if (known.isEmpty()) return@launch
             val ip = LanMonitor(app).current().ipAddress ?: return@launch
             val network = Subnets.slash24(ip) ?: return@launch
-            if (autoSearched.add(network)) {
-                delay(1_500) // let normal discovery go first
-                searchOtherRouters()
-            }
+            delay(1_500) // let normal discovery go first
+            val route = withContext(Dispatchers.IO) { RouteTracer.privateHops() }
+            if (route.joinToString(">") in known && autoSearched.add(network)) searchOtherRouters()
         }
     }
 
@@ -87,6 +94,8 @@ class DevicesViewModel(app: Application) : AndroidViewModel(app) {
                 scan.value = RouterScan(message = "Search failed: ${e.message}")
                 return@launch
             }
+            // One router alone looks the same everywhere, and has nothing behind it to search.
+            if (result.route.size > 1) prefs.searchedRoutes = prefs.searchedRoutes + result.route.joinToString(">")
             val liveIds = state.value.devices.map { it.id }.toSet()
             for (d in result.devices) {
                 when {

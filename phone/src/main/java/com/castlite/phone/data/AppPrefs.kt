@@ -48,6 +48,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_BROWSE, false)
         set(value) = prefs.edit().putBoolean(KEY_BROWSE, value).apply()
 
+    /** Router chains (see NetworkScanner) where the user started "Search other routers" before. */
+    var searchedRoutes: Set<String>
+        get() = prefs.getStringSet(KEY_ROUTES, null).orEmpty()
+        set(value) = prefs.edit().putStringSet(KEY_ROUTES, value).apply()
+
     /** Secret part of the address linked TVs use. */
     var browseToken: String?
         get() = prefs.getString(KEY_BROWSE_TOKEN, null)
@@ -73,5 +78,6 @@ class AppPrefs(context: Context) {
         const val KEY_BROWSE = "browse_from_tv"
         const val KEY_BROWSE_TOKEN = "browse_token"
         const val KEY_LINKED = "linked_tvs"
+        const val KEY_ROUTES = "searched_routes"
     }
 }

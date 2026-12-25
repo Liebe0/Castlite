@@ -100,7 +100,12 @@ data class TvUiState(
  * Must only be used on the main thread (ExoPlayer's application thread).
  */
 @OptIn(UnstableApi::class) // decoder fallback is marked unstable but has been around for years
-class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
+class PlaybackEngine(
+    context: Context,
+    private val scope: CoroutineScope,
+    /** Boxes that pass the sound on unchanged and leave the volume to the TV. */
+    private val isVolumeFixed: (AudioManager) -> Boolean = { it.isVolumeFixed },
+) {
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
@@ -211,14 +216,13 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 // roaming): keep trying for a while before showing an error.
                 if (PlaybackErrors.isNetwork(error) && reconnectAttempts < RECONNECT_DELAYS_MS.size) {
                     val wait = RECONNECT_DELAYS_MS[reconnectAttempts++]
-                    _ui.update { it.copy(state = ReceiverState.LOADING, warning = RECONNECTING, isBuffering = true) }
+                    _ui.update { it.copy(state = if (it.state == ReceiverState.PAUSED) it.state else ReceiverState.LOADING, warning = RECONNECTING, isBuffering = true) }
                     showOverlay(autoHide = false)
                     reconnectJob?.cancel()
                     reconnectJob = scope.launch {
                         delay(wait)
-                        // prepare() after an error resumes from the same position.
+                        // Carries on at the same position, and stays paused if it was paused meanwhile.
                         player.prepare()
-                        player.playWhenReady = true
                     }
                     return
                 }
@@ -329,6 +333,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             if (_ui.value.state == ReceiverState.ERROR) player.prepare()
             player.play()
+            _ui.update { it.copy(state = if (player.playbackState == Player.STATE_READY) ReceiverState.PLAYING else ReceiverState.LOADING, error = null) }
         }
         showOverlay()
     }
@@ -341,11 +346,16 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             _ui.update { it.copy(state = ReceiverState.PAUSED) }
         } else {
             player.pause()
+            // Also while loading or reconnecting, when the player itself reports no change.
+            _ui.update { if (it.state == ReceiverState.ERROR) it else it.copy(state = ReceiverState.PAUSED) }
         }
         showOverlay(autoHide = false)
     }
 
-    fun togglePlayPause() = if (_ui.value.state == ReceiverState.PLAYING) pause() else play()
+    fun togglePlayPause() = when (_ui.value.state) {
+        ReceiverState.PLAYING, ReceiverState.LOADING -> pause()
+        else -> play()
+    }
 
     /** Ends the session and returns to the idle screen. */
     fun stop(message: String? = null) {
@@ -608,7 +618,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
 
     fun setVolume(percent: Int) {
         val p = percent.coerceIn(0, 100)
-        if (audio != null && !audio.isVolumeFixed) {
+        if (audio != null && !isVolumeFixed(audio)) {
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, (p / 100f * max).roundToInt(), AudioManager.FLAG_SHOW_UI)
         } else {
@@ -847,7 +857,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             it.copy(
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = duration ?: it.durationMs,
-                volumePercent = if (audio?.isVolumeFixed == false) readVolume() else it.volumePercent,
+                volumePercent = readVolume(),
             )
         }
     }
@@ -870,7 +880,8 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
 
     private fun readVolume(): Int? {
         val a = audio ?: return null
-        if (a.isVolumeFixed) return null
+        // Boxes that leave the volume to the TV: ours is the player's own (see setVolume).
+        if (isVolumeFixed(a)) return (player.volume * 100).roundToInt()
         val max = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC).takeIf { it > 0 } ?: return null
         return (a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max).roundToInt()
     }
