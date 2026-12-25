@@ -606,7 +606,7 @@ private fun QueueRow(
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    item.displayName,
+                    item.title,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = Palette.TextPrimary,
                     maxLines = 1,
@@ -710,7 +710,7 @@ private fun MiniPlayer(state: MainUiState, onOpen: () -> Unit, onToggle: () -> U
                 if (media != null) MediaThumbnail(media, Modifier.size(48.dp), iconSize = 20.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(media?.displayName ?: "…", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(media?.title ?: "…", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(if (session.networkProblem != null) Palette.Error else stateColor(status.state), size = 6.dp)
                         Spacer(Modifier.width(6.dp))

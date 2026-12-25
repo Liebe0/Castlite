@@ -80,6 +80,7 @@ import coil3.compose.AsyncImage
 import com.castlite.protocol.ReceiverState
 import com.castlite.tv.ReceiverInfoState
 import com.castlite.tv.playback.TvUiState
+import com.castlite.protocol.Titles
 import com.castlite.protocol.WeatherNow
 import com.castlite.updater.UpdateState
 import kotlinx.coroutines.delay
@@ -431,15 +432,17 @@ private fun PlaybackOverlay(ui: TvUiState) {
             Logo(32.dp)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(ui.item?.title ?: "", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOfNotNull(
-                        if (ui.count > 1) "${ui.index + 1} of ${ui.count}" else null,
-                        ui.phone?.let { if (it == "127.0.0.1") null else "from $it" },
-                    ).joinToString("  ·  "),
-                    fontSize = 16.sp,
-                    color = Color.White.copy(alpha = 0.7f),
-                )
+                Text(Titles.pretty(ui.item?.title ?: ""), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (ui.count > 1) Text("${ui.index + 1} of ${ui.count}", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
+            }
+            Spacer(Modifier.width(24.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Clock()
+                val left = ui.durationMs - ui.positionMs
+                if (left > 60_000) {
+                    val end = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + (left / ui.speed).toLong()))
+                    Text("Ends at $end", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
+                }
             }
         }
 
@@ -472,13 +475,19 @@ private fun PlaybackOverlay(ui: TvUiState) {
                 Spacer(Modifier.width(10.dp))
                 Text("${fmt(ui.positionMs)} / ${fmt(ui.durationMs)}", fontSize = 18.sp, color = Color.White, fontFamily = FontFamily.Monospace)
                 Spacer(Modifier.weight(1f))
-                Hint("OK", "play / pause")
-                Spacer(Modifier.width(20.dp))
-                Hint("◀ ▶", "skip · hold = faster")
-                Spacer(Modifier.width(20.dp))
-                Hint("▼", if (ui.audioTracks.size > 1 || ui.subtitleTracks.isNotEmpty()) "audio, subtitles, speed" else "speed")
-                Spacer(Modifier.width(20.dp))
-                Hint("BACK", "stop")
+                if (ui.scrubMs != null) {
+                    Hint("HOLD", "go faster")
+                    Spacer(Modifier.width(20.dp))
+                    Hint("BACK", "cancel")
+                } else if (ui.menuRow == null) {
+                    Hint("OK", if (ui.state == ReceiverState.PAUSED) "play" else "pause")
+                    Spacer(Modifier.width(20.dp))
+                    Hint("◀ ▶", "skip")
+                    Spacer(Modifier.width(20.dp))
+                    Hint("▼", if (ui.audioTracks.size > 1 || ui.subtitleTracks.isNotEmpty()) "audio & subtitles" else "speed")
+                    Spacer(Modifier.width(20.dp))
+                    Hint("BACK", "stop")
+                }
             }
         }
     }
@@ -502,7 +511,7 @@ fun AudioScreen(ui: TvUiState) {
                 Text("NOW PLAYING", fontSize = 15.sp, letterSpacing = 2.5.sp, fontWeight = FontWeight.SemiBold, color = TvPalette.Pink)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    ui.item?.title ?: "",
+                    Titles.pretty(ui.item?.title ?: ""),
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
                     color = TvPalette.TextPrimary,
@@ -531,11 +540,9 @@ fun AudioScreen(ui: TvUiState) {
                 Row {
                     Hint("OK", if (ui.isPlaying) "pause" else "play")
                     Spacer(Modifier.width(24.dp))
-                    Hint("◀ ▶", "skip · hold = faster")
+                    Hint("◀ ▶", "skip")
                     Spacer(Modifier.width(24.dp))
                     Hint("▼", "speed")
-                    Spacer(Modifier.width(24.dp))
-                    Hint("CH ▲▼", "track")
                 }
             }
         }

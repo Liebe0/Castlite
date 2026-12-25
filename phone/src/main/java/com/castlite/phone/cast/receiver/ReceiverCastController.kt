@@ -54,7 +54,7 @@ class ReceiverCastController(
         val items = queue.map { e ->
             QueueItem(
                 url = e.url,
-                title = e.media.displayName,
+                title = e.media.title,
                 mimeType = e.media.mimeType,
                 type = when (e.media.kind) {
                     MediaKind.IMAGE -> MediaType.IMAGE

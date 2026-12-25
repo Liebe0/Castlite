@@ -207,4 +207,56 @@ class PhoneScreensTest {
             ServerActions(),
         )
     }
+
+    // ---- 1.2 ---------------------------------------------------------------------------------
+
+    private val tracksStatus = PlaybackStatus(
+        PlayerState.PLAYING, index = 0, positionMs = 312_000, durationMs = 754_000, volume = 35, subtitlesEnabled = true, speed = 1.25f,
+        audioTracks = listOf(com.castlite.protocol.TrackInfo("1:0", "English · 5.1", true), com.castlite.protocol.TrackInfo("2:0", "Urdu"), com.castlite.protocol.TrackInfo("3:0", "English · Commentary")),
+        subtitleTracks = listOf(com.castlite.protocol.TrackInfo("4:0", "English", true), com.castlite.protocol.TrackInfo("5:0", "Arabic")),
+        subtitleStyle = com.castlite.protocol.SubtitleStyle(120, 500),
+    )
+
+    private fun library(selected: Int) = List(9) { i ->
+        com.castlite.phone.media.LibraryItem(i.toLong(), "content://v/$i", listOf("Eid at grandma's.mp4", "PXL_20261130_183015.mp4", "The Long Road (2024).mkv")[i % 3],
+            listOf("Camera", "Camera", "Download", "WhatsApp Video")[i % 4], com.castlite.phone.media.MediaKind.VIDEO, "video/mp4", 1, 60_000L * (i * 13 + 2), 0)
+    }.let { com.castlite.phone.ui.LibraryUiState(items = it, loading = false, selected = it.take(selected)) }
+
+    @Test fun library_selecting() = shot { com.castlite.phone.ui.screens.LibraryScreen(library(2), com.castlite.phone.ui.screens.LibraryActions()) }
+
+    @Test fun library_permission() = shot {
+        com.castlite.phone.ui.screens.LibraryScreen(com.castlite.phone.ui.LibraryUiState(access = com.castlite.phone.media.LibraryAccess.NONE, loading = false), com.castlite.phone.ui.screens.LibraryActions())
+    }
+
+    @Test fun home_continue_watching() = shot {
+        HomeScreen(
+            MainUiState(lan = lan, server = ServerState.Running(8765), media = media.take(3), selectedDevice = shield,
+                watching = listOf(
+                    com.castlite.phone.data.WatchEntry(media[2], 1_500_000, 2_710_000, 0),
+                    com.castlite.phone.data.WatchEntry(media[0], 200_000, 754_000, 0),
+                    com.castlite.phone.data.WatchEntry(media[3], 100_000, 214_000, 0),
+                )),
+            HomeActions(),
+        )
+    }
+
+    @Test fun player_all_controls() = shot {
+        NowPlayingScreen(CastSession(shield, media, tracksStatus), 5_000, PlayerActions(), sleepTimer = com.castlite.phone.cast.SleepTimer.AfterCurrent("a1"))
+    }
+
+    @Test fun player_tracks_dialog() = shot { com.castlite.phone.ui.screens.TracksDialog(tracksStatus, PlayerActions()) {} }
+    @Test fun player_sleep_dialog() = shot { com.castlite.phone.ui.screens.SleepDialog(null, "a1", false, 0, {}) {} }
+    @Test fun player_speed_dialog() = shot { com.castlite.phone.ui.screens.SpeedDialog(1.25f, {}) {} }
+
+    @Test fun playlists_dialog() = shot {
+        com.castlite.phone.ui.screens.PlaylistsDialog(listOf(com.castlite.phone.data.Playlist("1", "Movie night", media), com.castlite.phone.data.Playlist("2", "Kids", media.take(1))), {}, {}, {})
+    }
+
+    @Test fun extras() = shot {
+        com.castlite.phone.ui.screens.TvExtrasScreen(
+            com.castlite.phone.ui.TvExtrasUiState(tv = shield, loading = false, browse = true,
+                ambient = com.castlite.protocol.AmbientInfo(12, 60, com.castlite.protocol.WeatherPlace("Lahore, Punjab, Pakistan", 31.5, 74.3))),
+            com.castlite.phone.ui.screens.TvExtrasActions(),
+        )
+    }
 }

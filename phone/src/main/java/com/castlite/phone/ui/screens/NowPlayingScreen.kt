@@ -1,5 +1,7 @@
 package com.castlite.phone.ui.screens
 
+import android.os.Build
+import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,7 +65,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -127,6 +133,13 @@ fun NowPlayingScreen(
     val accent = session.device.protocol.color
 
     Box(Modifier.fillMaxSize().background(Palette.Background)) {
+        // The artwork itself, blurred, as a backdrop (Android 12+), under the tinted glow.
+        if (media != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && media.kind != MediaKind.AUDIO) {
+            Box(Modifier.fillMaxWidth().aspectRatio(0.9f)) {
+                MediaThumbnail(media, Modifier.fillMaxSize().blur(64.dp).alpha(0.4f), shape = RectangleShape, iconSize = 0.dp)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Palette.Background)))
+            }
+        }
         // Large tinted glow behind the artwork, coloured by media type.
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.9f).background(
@@ -152,9 +165,10 @@ fun NowPlayingScreen(
             Spacer(Modifier.height(20.dp))
 
             // --- Artwork -----------------------------------------------------
-            Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+            // Videos are wide; photos and songs get the classic square cover.
+            Box(Modifier.fillMaxWidth().aspectRatio(if (media?.kind == MediaKind.VIDEO) 16f / 9f else 1f), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.fillMaxSize(0.96f).clip(RoundedCornerShape(32.dp))
+                    Modifier.fillMaxSize(if (media?.kind == MediaKind.VIDEO) 1f else 0.96f).clip(RoundedCornerShape(32.dp))
                         .background(media?.kind?.gradient() ?: Palette.Accent),
                 ) {
                     if (media != null) {
@@ -180,7 +194,7 @@ fun NowPlayingScreen(
 
             // --- Title ---------------------------------------------------------
             Text(
-                media?.displayName ?: "Nothing playing",
+                media?.title ?: "Nothing playing",
                 style = MaterialTheme.typography.headlineSmall,
                 color = Palette.TextPrimary,
                 maxLines = 2,
@@ -229,6 +243,11 @@ fun NowPlayingScreen(
                 SeekBar(
                     positionMs = smoothPosition(status.positionMs, status.durationMs, status.state == PlayerState.PLAYING),
                     durationMs = status.durationMs,
+                    endsAt = if (status.state == PlayerState.PLAYING && status.durationMs > 60_000) {
+                        endTime(System.currentTimeMillis(), status.durationMs - status.positionMs, status.speed ?: 1f, DateFormat.is24HourFormat(LocalContext.current))
+                    } else {
+                        null
+                    },
                     onSeek = actions.seekTo,
                     preview = if (preview != null && media != null && media.kind == MediaKind.VIDEO && !media.isRemote) ({ at -> preview(media, at) }) else null,
                 )
@@ -311,7 +330,7 @@ fun NowPlayingScreen(
                         MediaThumbnail(item, Modifier.size(40.dp), shape = RoundedCornerShape(10.dp), iconSize = 18.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            item.displayName,
+                            item.title,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal),
                             color = if (current) Palette.Cyan else Palette.TextPrimary,
@@ -347,7 +366,7 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, preview: (@Composable (Long) -> Unit)? = null) {
+private fun SeekBar(positionMs: Long, durationMs: Long, endsAt: String?, onSeek: (Long) -> Unit, preview: (@Composable (Long) -> Unit)? = null) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -373,6 +392,10 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
             val shown = if (dragging) (dragValue * durationMs).toLong() else positionMs
             Text(formatDuration(shown), style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary)
             Spacer(Modifier.weight(1f))
+            if (endsAt != null && !dragging) {
+                Text("Ends at $endsAt", style = MaterialTheme.typography.labelMedium, color = Palette.TextTertiary)
+                Spacer(Modifier.weight(1f))
+            }
             Text(if (durationMs > 0) formatDuration(durationMs) else "--:--", style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary)
         }
     }

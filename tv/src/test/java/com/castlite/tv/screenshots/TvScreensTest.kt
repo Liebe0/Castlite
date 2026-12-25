@@ -118,4 +118,30 @@ class TvScreensTest {
             ErrorOverlay("This TV can't decode this file (video/hevc 3840×2160). Try a different file, or convert it to H.264 / AAC MP4.", hasNext = true)
         }
     }
+
+    // ---- 1.2 ---------------------------------------------------------------------------------
+
+    private val weather = com.castlite.protocol.WeatherNow(18, false, "⛅", "Partly cloudy")
+    private val rich = TvUiState(
+        item = video, index = 0, count = 5, state = ReceiverState.PLAYING, positionMs = 312_000, durationMs = 6_754_000, overlayVisible = true, phone = "192.168.1.23", subtitlesEnabled = true,
+        audioTracks = listOf(com.castlite.protocol.TrackInfo("1", "English · 5.1", true), com.castlite.protocol.TrackInfo("2", "Urdu")),
+        subtitleTracks = listOf(com.castlite.protocol.TrackInfo("3", "English", true)), subtitleStyle = com.castlite.protocol.SubtitleStyle(120, 500),
+    )
+
+    @Test fun video_menu() = shot { VideoScreen(rich.copy(menuRow = com.castlite.tv.playback.MenuRow.SUBTITLE_TIMING)) { FakeFrame() } }
+    @Test fun video_skipping() = shot { VideoScreen(rich.copy(scrubMs = 1_812_000)) { FakeFrame() } }
+
+    @Test fun idle_browse_and_weather() = shot {
+        IdleScreen(info, lastMessage = null, update = com.castlite.updater.UpdateState.UpToDate(1_763_217_900_000L), version = "1.2.10", weather = weather, phone = "Pixel 8")
+    }
+
+    @Test fun ambient_photo() = shot {
+        FakeFrame()
+        com.castlite.tv.ui.PhotoAmbientScene(info, com.castlite.updater.UpdateState.Idle, weather, androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(14f) })
+    }
+
+    @Test fun browse() = shot {
+        val videos = List(11) { i -> com.castlite.protocol.PhoneVideo(i.toLong(), listOf("Eid at grandma's.mp4", "PXL_20261130_183015.mp4", "The Long Road (2024).mkv")[i % 3], listOf("Camera", "Camera", "Download")[i % 3], 600_000L * (i + 1), if (i == 2) 900_000 else 0) }
+        com.castlite.tv.ui.BrowseScreen(com.castlite.tv.browse.BrowseUi(phone = "Pixel 8", reachable = true, open = true, all = videos, tab = 1, selected = 1)) { null }
+    }
 }

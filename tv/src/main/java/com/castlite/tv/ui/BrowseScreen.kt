@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.castlite.protocol.PhoneVideo
+import com.castlite.protocol.Titles
 import com.castlite.tv.browse.BrowseGrid
 import com.castlite.tv.browse.BrowseUi
 
@@ -140,7 +141,7 @@ private fun VideoTile(video: PhoneVideo, focused: Boolean, starting: Boolean, th
             if (starting) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) { Spinner(40.dp) }
         }
         Spacer(Modifier.height(8.dp))
-        Text(video.name, fontSize = 17.sp, color = if (focused) Color.White else TvPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(Titles.pretty(video.name), fontSize = 17.sp, color = if (focused) Color.White else TvPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

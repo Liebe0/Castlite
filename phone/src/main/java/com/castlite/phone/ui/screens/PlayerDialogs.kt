@@ -31,6 +31,8 @@ import com.castlite.phone.ui.theme.Palette
 import com.castlite.protocol.SubtitleStyle
 import com.castlite.protocol.TrackInfo
 import com.castlite.protocol.TrackKind
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -128,6 +130,10 @@ fun SleepDialog(timer: SleepTimer?, mediaId: String?, isPhoto: Boolean, nowMs: L
         }
         if (timer != null) TextButton(onClick = { onTimer(null) }) { Text("Turn off the timer", color = Palette.Error) }
     }
+
+/** When the video will be over: "22:41" or "10:41 PM". */
+fun endTime(nowMs: Long, leftMs: Long, speed: Float, is24Hour: Boolean): String =
+    SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault()).format(Date(nowMs + (leftMs.coerceAtLeast(0) / speed).toLong()))
 
 /** Short text for the player's sleep chip. */
 fun sleepLabel(timer: SleepTimer?, nowMs: Long): String = when (timer) {

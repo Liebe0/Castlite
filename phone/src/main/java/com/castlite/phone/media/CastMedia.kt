@@ -1,6 +1,7 @@
 package com.castlite.phone.media
 
 import android.net.Uri
+import com.castlite.protocol.Titles
 import kotlinx.serialization.Serializable
 
 /** What kind of content a picked file is. Drives how a receiver should present it. */
@@ -66,6 +67,9 @@ data class CastMedia(
     val info: MediaInfo? = null,
 ) {
     val uri: Uri get() = Uri.parse(contentUri)
+
+    /** [displayName] the way people would write it ("30 Nov 2026, 18:30"). */
+    val title: String get() = Titles.pretty(displayName)
 
     val kind: MediaKind get() = MediaKind.fromMime(mimeType)
 

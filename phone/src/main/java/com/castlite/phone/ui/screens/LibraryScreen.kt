@@ -60,6 +60,7 @@ import com.castlite.phone.ui.components.GradientButton
 import com.castlite.phone.ui.components.KindThumbnail
 import com.castlite.phone.ui.components.formatDuration
 import com.castlite.phone.ui.theme.Palette
+import com.castlite.protocol.Titles
 
 data class LibraryActions(
     val back: () -> Unit = {},
@@ -185,7 +186,7 @@ private fun LibraryTile(item: LibraryItem, number: Int, wide: Boolean, onClick: 
         }
         if (item.kind != MediaKind.IMAGE) {
             Spacer(Modifier.height(6.dp))
-            Text(item.name, style = MaterialTheme.typography.bodySmall, color = Palette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+            Text(Titles.pretty(item.name), style = MaterialTheme.typography.bodySmall, color = Palette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
         }
     }
 }

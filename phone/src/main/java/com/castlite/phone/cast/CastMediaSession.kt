@@ -56,7 +56,7 @@ class CastMediaSession(context: Context) {
             lastMetadataKey = key
             session.setMetadata(
                 MediaMetadataCompat.Builder()
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, media?.displayName ?: "CastLite")
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, media?.title ?: "CastLite")
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "${media?.kind?.label() ?: "Media"} on ${cast.device.name}")
                     .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, cast.device.protocol.label)
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (media?.kind == MediaKind.IMAGE) 0 else status.durationMs)

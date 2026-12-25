@@ -178,7 +178,7 @@ class MediaServerService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val title = session?.current?.displayName ?: "CastLite media server"
+        val title = session?.current?.title ?: "CastLite media server"
         val text = when {
             port == null -> "Starting…"
             !lan.isConnected -> "Wi-Fi disconnected — the TV can't reach this phone"

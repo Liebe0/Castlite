@@ -72,7 +72,7 @@ fun ContinueWatching(entries: List<WatchEntry>, onPlay: (WatchEntry) -> Unit, on
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(e.media.displayName, style = MaterialTheme.typography.bodyMedium, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                    Text(e.media.title, style = MaterialTheme.typography.bodyMedium, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
                     Text("${formatDuration(e.durationMs - e.positionMs)} left", style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, modifier = Modifier.padding(horizontal = 4.dp))
                 }
             }

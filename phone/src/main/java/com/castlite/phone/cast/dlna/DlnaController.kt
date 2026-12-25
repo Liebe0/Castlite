@@ -188,7 +188,7 @@ class DlnaController(
         runCatching { avTransport("Stop") }
 
         val media = entry.media
-        val metadata = Didl.build(media.displayName, entry.url, media.mimeType, media.kind, media.sizeBytes, media.durationMs, entry.subtitleUrl)
+        val metadata = Didl.build(media.title, entry.url, media.mimeType, media.kind, media.sizeBytes, media.durationMs, entry.subtitleUrl)
         Diag.log("dlna", "${device.name}: load #$i ${media.displayName} (${media.mimeType}) ${entry.url}")
         avTransport("SetAVTransportURI", "CurrentURI" to entry.url, "CurrentURIMetaData" to metadata)
         playWithRetry()
