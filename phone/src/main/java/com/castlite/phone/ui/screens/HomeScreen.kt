@@ -82,6 +82,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.castlite.phone.cast.CastDevice
 import com.castlite.phone.cast.PlayerState
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.FileOpen
+import com.castlite.phone.data.Playlist
+import com.castlite.phone.data.WatchEntry
 import com.castlite.phone.media.CastMedia
 import com.castlite.phone.media.MediaKind
 import com.castlite.phone.server.ServerState
@@ -104,7 +111,15 @@ import com.castlite.updater.UpdateState
 
 /** Callbacks of the home screen, grouped so previews and tests can pass no-ops. */
 data class HomeActions(
+    /** The phone's videos, photos and music inside CastLite. */
+    val openLibrary: () -> Unit = {},
+    /** Android's file picker (for Drive, USB sticks, …). */
     val pickMedia: () -> Unit = {},
+    val continueWatching: (WatchEntry) -> Unit = {},
+    val forgetWatching: (WatchEntry) -> Unit = {},
+    val savePlaylist: (String) -> Unit = {},
+    val openPlaylist: (Playlist) -> Unit = {},
+    val deletePlaylist: (Playlist) -> Unit = {},
     val pickFolder: () -> Unit = {},
     val addLink: (String) -> Unit = {},
     val chooseDevice: () -> Unit = {},
@@ -131,12 +146,15 @@ data class HomeActions(
     val dismissResume: () -> Unit = {},
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(state: MainUiState, actions: HomeActions) {
     val session = state.session
     var addMenu by remember { mutableStateOf(false) }
     var linkDialog by remember { mutableStateOf(false) }
     var slideshowDialog by remember { mutableStateOf(false) }
+    var playlistsDialog by remember { mutableStateOf(false) }
+    var saveDialog by remember { mutableStateOf(false) }
     val hasPhotos = state.media.any { it.kind == MediaKind.IMAGE }
 
     Box(Modifier.fillMaxSize().background(Palette.Background)) {
@@ -175,6 +193,17 @@ fun HomeScreen(state: MainUiState, actions: HomeActions) {
                 item { BackgroundPrompt(state.power.backgroundRestricted, actions.allowBackground, actions.dismissBackgroundPrompt) }
             }
 
+            val watching = state.watching.filterNot { it.media.contentUri == session?.current?.contentUri }
+            if (watching.isNotEmpty()) {
+                item {
+                    ContinueWatching(
+                        watching,
+                        onPlay = { if (state.selectedDevice == null) actions.chooseDevice() else actions.continueWatching(it) },
+                        onForget = actions.forgetWatching,
+                    )
+                }
+            }
+
             item {
                 SectionHeader(if (state.media.isEmpty()) "Queue" else "Queue · ${state.media.size}") {
                     if (state.media.isNotEmpty()) {
@@ -198,7 +227,10 @@ fun HomeScreen(state: MainUiState, actions: HomeActions) {
                             IconButton(onClick = { addMenu = true }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Add", tint = Palette.Cyan)
                             }
-                            AddMenu(addMenu, onDismiss = { addMenu = false }, actions.pickMedia, actions.pickFolder) { linkDialog = true }
+                            AddMenu(
+                                addMenu, onDismiss = { addMenu = false }, onLibrary = actions.openLibrary, onFiles = actions.pickMedia, onFolder = actions.pickFolder,
+                                onLink = { linkDialog = true }, onPlaylists = { playlistsDialog = true }, onSavePlaylist = { saveDialog = true },
+                            )
                         }
                     }
                 }
@@ -223,11 +255,13 @@ fun HomeScreen(state: MainUiState, actions: HomeActions) {
                             body = "Videos, photos and music from your phone, a whole folder, or a web link. You can also share files to CastLite from any app.",
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            GradientButton("Add media", actions.pickMedia, icon = Icons.Filled.Add)
+                            GradientButton("Browse my phone", actions.openLibrary, icon = Icons.Filled.VideoLibrary)
                             Spacer(Modifier.height(4.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SmallChip(Icons.Filled.FileOpen, "Files", onClick = actions.pickMedia)
                                 SmallChip(Icons.Filled.Folder, "Folder", onClick = actions.pickFolder)
                                 SmallChip(Icons.Filled.Link, "Web link") { linkDialog = true }
+                                if (state.playlists.isNotEmpty()) SmallChip(Icons.AutoMirrored.Filled.PlaylistPlay, "Playlists") { playlistsDialog = true }
                             }
                         }
                     }
@@ -283,6 +317,10 @@ fun HomeScreen(state: MainUiState, actions: HomeActions) {
 
     if (linkDialog) LinkDialog(onAdd = { actions.addLink(it); linkDialog = false }, onDismiss = { linkDialog = false })
     if (slideshowDialog) SlideshowDialog(state.slideshow, onChange = actions.setSlideshow, onDismiss = { slideshowDialog = false })
+    if (playlistsDialog) {
+        PlaylistsDialog(state.playlists, onOpen = { actions.openPlaylist(it); playlistsDialog = false }, onDelete = actions.deletePlaylist, onDismiss = { playlistsDialog = false })
+    }
+    if (saveDialog) SavePlaylistDialog(state.media.size, onSave = { actions.savePlaylist(it); saveDialog = false }, onDismiss = { saveDialog = false })
     state.resumePrompt?.let { ResumeDialog(it, actions.answerResume, actions.dismissResume) }
 }
 
@@ -408,11 +446,23 @@ fun SmallChip(icon: ImageVector, text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AddMenu(expanded: Boolean, onDismiss: () -> Unit, onFiles: () -> Unit, onFolder: () -> Unit, onLink: () -> Unit) {
+private fun AddMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onLibrary: () -> Unit,
+    onFiles: () -> Unit,
+    onFolder: () -> Unit,
+    onLink: () -> Unit,
+    onPlaylists: () -> Unit,
+    onSavePlaylist: () -> Unit,
+) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuItem(text = { Text("Videos, photos, music") }, leadingIcon = { Icon(Icons.Filled.VideoLibrary, null) }, onClick = { onDismiss(); onFiles() })
+        DropdownMenuItem(text = { Text("Browse my phone") }, leadingIcon = { Icon(Icons.Filled.VideoLibrary, null) }, onClick = { onDismiss(); onLibrary() })
+        DropdownMenuItem(text = { Text("Files app") }, leadingIcon = { Icon(Icons.Filled.FileOpen, null) }, onClick = { onDismiss(); onFiles() })
         DropdownMenuItem(text = { Text("A whole folder") }, leadingIcon = { Icon(Icons.Filled.Folder, null) }, onClick = { onDismiss(); onFolder() })
         DropdownMenuItem(text = { Text("Web link") }, leadingIcon = { Icon(Icons.Filled.Link, null) }, onClick = { onDismiss(); onLink() })
+        DropdownMenuItem(text = { Text("Playlists") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, onClick = { onDismiss(); onPlaylists() })
+        DropdownMenuItem(text = { Text("Save queue as playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { onDismiss(); onSavePlaylist() })
     }
 }
 

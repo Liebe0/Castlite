@@ -10,6 +10,8 @@ import coil3.SingletonImageLoader
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
 import com.castlite.phone.cast.CastManager
+import com.castlite.phone.data.Playlists
+import com.castlite.phone.data.WatchHistory
 import com.castlite.phone.media.MediaLibrary
 import com.castlite.phone.mirror.MirrorManager
 import com.castlite.phone.mirror.MirrorUiState
@@ -45,6 +47,8 @@ class CastLiteApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         createNotificationChannel()
         MediaLibrary.init(java.io.File(filesDir, "queue.json")) // the queue survives restarts
+        Playlists.init(java.io.File(filesDir, "playlists.json"))
+        WatchHistory.init(java.io.File(filesDir, "watching.json"))
         CastManager.init(this)
         updater.startAutoChecks()
         // A ready update waits until casting and mirroring stop.

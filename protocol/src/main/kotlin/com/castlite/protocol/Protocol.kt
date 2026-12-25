@@ -31,6 +31,8 @@ object ReceiverProtocol {
     const val PATH_COMMAND = "/api/command"
     /** Plain-text log + device info, for "Send diagnostics" on the phone. */
     const val PATH_DIAGNOSTICS = "/api/diagnostics"
+    /** Waiting screen: GET = AmbientInfo, POST = add a JPEG (the body), DELETE = remove all photos. */
+    const val PATH_AMBIENT = "/api/ambient"
 
     /** Shared JSON configuration: tolerant of unknown fields so old/new apps interoperate. */
     val json = Json {
@@ -153,6 +155,16 @@ sealed interface Command {
     @SerialName("subtitleStyle")
     data class SetSubtitleStyle(val style: SubtitleStyle) : Command
 
+    /** The TV may browse this phone's videos at [url] (see PhoneBrowse.kt); null [url] = no longer. */
+    @Serializable
+    @SerialName("linkPhone")
+    data class LinkPhone(val name: String, val url: String? = null) : Command
+
+    /** Weather on the waiting screen; null switches it off. */
+    @Serializable
+    @SerialName("weather")
+    data class SetWeather(val place: WeatherPlace? = null) : Command
+
     /** Playback speed, 0.25 to 3 (1 = normal). The pitch of voices stays the same. */
     @Serializable
     @SerialName("speed")
@@ -217,6 +229,8 @@ data class ReceiverInfo(
     val mirrorPort: Int? = null,
     /** TCP port for the reverse tunnel used when the phone is behind another router ([TunnelProtocol]). */
     val tunnelPort: Int? = null,
+    /** True if the waiting screen can show photos and weather, and the TV can browse a phone. */
+    val extras: Boolean = false,
 )
 
 @Serializable

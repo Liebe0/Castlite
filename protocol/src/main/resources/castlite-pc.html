@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CastLite</title>
+<style>
+  :root { color-scheme: dark; --bg:#070a10; --card:#111622; --line:#263048; --text:#f2f5fa; --dim:#a3adc2; --faint:#6b7590; --cyan:#4fc3f7; --violet:#8b7cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; font:16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; color:var(--text);
+         background: radial-gradient(900px 600px at 85% -10%, #8b7cff33, transparent), radial-gradient(800px 600px at 0% 110%, #4fc3f722, transparent), var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 26px; margin: 0; } header { display:flex; align-items:center; gap:14px; margin-bottom: 24px; }
+  .logo { width:44px; height:44px; border-radius:13px; background:linear-gradient(135deg,var(--cyan),var(--violet)); display:grid; place-items:center; color:#0a0d14; font-size:22px; }
+  .sub { color:var(--dim); font-size:14px; }
+  #drop { display:block; border:2px dashed var(--line); border-radius:24px; padding:52px 24px; text-align:center; cursor:pointer; background:#11162299; transition:.15s; }
+  #drop:hover, #drop.over, #file:focus-visible + #drop { border-color:var(--cyan); background:#16203499; }
+  #drop b { font-size:20px; display:block; margin-bottom:6px; }
+  #file { position:absolute; opacity:0; width:1px; height:1px; }
+  .card { margin-top:20px; padding:20px; border-radius:24px; background:var(--card); border:1px solid var(--line); }
+  #title { font-size:18px; font-weight:600; overflow-wrap:anywhere; }
+  .row { display:flex; align-items:center; gap:12px; margin-top:14px; } .grow { flex:1; }
+  button { font:inherit; color:var(--text); background:#1a2131; border:1px solid var(--line); border-radius:99px; padding:9px 18px; cursor:pointer; }
+  button:hover { border-color:var(--cyan); } button.main { background:linear-gradient(90deg,var(--cyan),var(--violet)); color:#0a0d14; border:0; font-weight:600; min-width:96px; }
+  input[type=range] { flex:1; accent-color:var(--cyan); min-width:0; } .time { font-variant-numeric:tabular-nums; color:var(--dim); font-size:14px; }
+  #list { list-style:none; margin:16px 0 0; padding:0; } #list button { width:100%; text-align:left; border-radius:14px; background:none; border-color:transparent; overflow-wrap:anywhere; }
+  #list button.now { background:#1a2131; color:var(--cyan); }
+  #note { margin-top:16px; color:var(--dim); font-size:14px; } #note.bad { color:#ff7a85; } [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><div class="logo">▶</div><div><h1>CastLite</h1><div class="sub" id="tv">Play from this computer on your TV</div></div></header>
+  <input id="file" type="file" multiple accept="video/*,audio/*,image/*,.mkv,.avi,.ts,.srt,.vtt">
+  <label id="drop" for="file"><b>Drop a movie here</b><span class="sub">or click to choose. Several files play one after another; a subtitle file (.srt) with the same name is used too.</span></label>
+  <section class="card" id="player" hidden>
+    <div id="title"></div>
+    <div class="row"><span class="time" id="pos">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><span class="time" id="dur">0:00</span></div>
+    <div class="row"><button id="prev" aria-label="Previous">⏮</button><button class="main" id="play">Pause</button><button id="next" aria-label="Next">⏭</button><span class="grow"></span><button id="stop">Stop</button></div>
+    <div class="row" id="volrow"><span class="time">Volume</span><input type="range" id="vol" min="0" max="100" aria-label="Volume"></div>
+    <ul id="list"></ul>
+  </section>
+  <div id="note" role="status">The movie isn't copied to the TV. Keep this page open while you watch.</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const page = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+let files = [], items = [], casting = false, dragging = false, last = {}, misses = 0;
+
+const note = (text, bad) => { $("note").textContent = text; $("note").className = bad ? "bad" : ""; };
+const time = ms => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0"); return h ? `${h}:${p(m)}:${p(s % 60)}` : `${m}:${p(s % 60)}`; };
+const stem = n => n.replace(/\.[^.]*$/, "").toLowerCase();
+const kinds = { mkv: "video/x-matroska", avi: "video/x-msvideo", ts: "video/mp2t", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", flac: "audio/flac", m4a: "audio/mp4", srt: "application/x-subrip", vtt: "text/vtt" };
+const typeOf = f => f.type || kinds[f.name.split(".").pop().toLowerCase()] || "";
+const isSub = f => /\.(srt|vtt)$/i.test(f.name);
+
+async function command(body) {
+  const r = await fetch("/api/command", { method: "POST", body: JSON.stringify(body) });
+  const reply = await r.json();
+  if (!reply.ok) throw new Error(reply.error || "The TV refused");
+  return reply.status;
+}
+
+async function start(list) {
+  const chosen = [...list];
+  const play = chosen.filter(f => !isSub(f) && /^(video|audio|image)\//.test(typeOf(f)))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!play.length) return note("Those files aren't videos, music or photos.", true);
+  const subs = chosen.filter(isSub);
+  files = [...play, ...subs];
+  note("Connecting to the TV…");
+  try {
+    const r = await fetch("/pc/open", { method: "POST", body: JSON.stringify({ page, files: files.map(f => ({ name: f.name, type: typeOf(f), size: f.size })) }) });
+    if (!r.ok) throw new Error(await r.text());
+    const { urls } = await r.json();
+    items = play.map((f, i) => {
+      const s = subs.findIndex(x => stem(x.name).startsWith(stem(f.name)) || (play.length === 1 && subs.length === 1));
+      const type = typeOf(f);
+      return { url: urls[i], title: f.name, mimeType: type, type: type.startsWith("image/") ? "IMAGE" : type.startsWith("audio/") ? "AUDIO" : "VIDEO",
+               ...(s >= 0 ? { subtitleUrl: urls[play.length + s], subtitleMimeType: typeOf(subs[s]) } : {}) };
+    });
+    if (!casting) { casting = true; for (let i = 0; i < 3; i++) feed(); poll(); }
+    show(await command({ action: "load", items, startIndex: 0 }));
+    $("player").hidden = false;
+    note("The movie isn't copied to the TV. Keep this page open while you watch.");
+  } catch (e) { note(e.message, true); }
+}
+
+/** Sends the pieces the TV asks for, until this page is replaced or closed. */
+async function feed() {
+  while (casting) {
+    try {
+      const r = await fetch("/pc/next?page=" + page);
+      if (r.status === 410) { casting = false; $("player").hidden = true; note("Another page took over the TV. Drop a file here to take it back."); return; }
+      if (r.status !== 200) { if (!r.ok) await wait(1000); continue; }
+      const p = await r.json();
+      const send = await fetch("/pc/data?request=" + p.request, { method: "POST", body: files[p.file].slice(p.start, p.end + 1) });
+      if (!send.ok && send.status !== 204) await wait(300);
+    } catch (e) { await wait(1500); }
+  }
+}
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+async function poll() {
+  while (casting) {
+    try { show(await (await fetch("/api/status")).json()); misses = 0; }
+    catch (e) { if (++misses === 4) note("Can't reach the TV. Is it on?", true); }
+    await wait(1000);
+  }
+}
+
+function show(s) {
+  last = s;
+  const item = items[s.index], playing = s.state === "PLAYING" || s.state === "LOADING";
+  $("title").textContent = s.title || (s.state === "ENDED" ? "Finished" : "Nothing playing");
+  $("play").textContent = playing ? "Pause" : "Play";
+  $("dur").textContent = time(s.durationMs || 0);
+  if (!dragging) { $("pos").textContent = time(s.positionMs || 0); $("seek").value = s.durationMs ? 1000 * s.positionMs / s.durationMs : 0; }
+  $("seek").disabled = !item || item.type === "IMAGE";
+  $("volrow").hidden = s.volumePercent == null;
+  if (s.volumePercent != null && document.activeElement !== $("vol")) $("vol").value = s.volumePercent;
+  if (s.error) note(s.error, s.state === "ERROR");
+  const shown = items.length > 1 ? items.map(x => x.url).join() + s.index : "";
+  if (shown === $("list").dataset.shown) return;
+  $("list").dataset.shown = shown;
+  $("list").replaceChildren(...(items.length > 1 ? items.map((x, i) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.textContent = x.title; if (i === s.index) b.className = "now"; b.onclick = () => run({ action: "jump", index: i }); li.append(b); return li;
+  }) : []));
+}
+const run = async body => { try { show(await command(body)); } catch (e) { note(e.message, true); } };
+
+$("file").onchange = e => { start(e.target.files); e.target.value = ""; };
+addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); if (e.dataTransfer.files.length) start(e.dataTransfer.files); });
+$("play").onclick = () => {
+  if (last.state === "IDLE" || last.state === "ENDED") run({ action: "load", items, startIndex: 0 });
+  else run({ action: last.state === "PLAYING" || last.state === "LOADING" ? "pause" : "play" });
+};
+$("stop").onclick = () => run({ action: "stop" });
+$("prev").onclick = () => run({ action: "previous" });
+$("next").onclick = () => run({ action: "next" });
+$("seek").oninput = e => { dragging = true; $("pos").textContent = time((last.durationMs || 0) * e.target.value / 1000); };
+$("seek").onchange = e => { dragging = false; run({ action: "seek", positionMs: Math.round((last.durationMs || 0) * e.target.value / 1000) }); };
+$("vol").onchange = e => { run({ action: "volume", percent: +e.target.value }); e.target.blur(); };
+addEventListener("beforeunload", e => { if (casting && (last.state === "PLAYING" || last.state === "PAUSED")) e.preventDefault(); });
+fetch("/api/info").then(r => r.json()).then(i => { $("tv").textContent = "Play from this computer on " + i.name; document.title = "CastLite · " + i.name; }).catch(() => {});
+</script>
+</body>
+</html>

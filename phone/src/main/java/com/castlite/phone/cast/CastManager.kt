@@ -6,6 +6,7 @@ import android.util.Log
 import com.castlite.phone.cast.dlna.DlnaController
 import com.castlite.phone.data.AppPrefs
 import com.castlite.phone.data.ResumeStore
+import com.castlite.phone.data.WatchHistory
 import com.castlite.phone.diagnostics.Diag
 import com.castlite.phone.media.MediaKind
 import com.castlite.phone.media.TvSupport
@@ -252,6 +253,12 @@ object CastManager {
     /** Saved position for "Resume from …?" (0 = none). */
     fun resumePositionFor(media: CastMedia): Long = if (media.isRemote) 0 else resume.get(media.contentUri)
 
+    /** Finished, or removed from "Continue watching": start from the beginning next time. */
+    fun forgetPosition(media: CastMedia) {
+        resume.clear(media.contentUri)
+        WatchHistory.remove(media.contentUri)
+    }
+
     /** Asks a TV what it can play (decoders for the CastLite app, accepted types for DLNA). */
     fun refreshSupport(device: CastDevice) {
         scope.launch {
@@ -318,13 +325,15 @@ object CastManager {
                         val session = _session.value
                         // Resume positions: remember where long videos/songs are; forget finished ones.
                         if (session != null) {
-                            if (st.index != lastIndex && st.state != PlayerState.ERROR) session.queue.getOrNull(lastIndex)?.let { resume.clear(it.contentUri) }
+                            if (st.index != lastIndex && st.state != PlayerState.ERROR) session.queue.getOrNull(lastIndex)?.let { forgetPosition(it) }
                             val cur = session.queue.getOrNull(st.index)
                             if (cur != null && !cur.isRemote && cur.kind != MediaKind.IMAGE) {
                                 val now = System.currentTimeMillis()
-                                if (st.state == PlayerState.ENDED) resume.clear(cur.contentUri)
+                                if (st.state == PlayerState.ENDED) forgetPosition(cur)
                                 else if (now - lastSave > 5_000 && (st.state == PlayerState.PLAYING || st.state == PlayerState.PAUSED)) {
                                     resume.save(cur.contentUri, st.positionMs, st.durationMs)
+                                    if (resume.get(cur.contentUri) > 0) WatchHistory.update(cur, st.positionMs, st.durationMs, now)
+                                    else WatchHistory.remove(cur.contentUri)
                                     lastSave = now
                                 }
                             }

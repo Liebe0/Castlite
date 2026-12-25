@@ -32,6 +32,32 @@ class ReceiverClient(
         "(TV diagnostics unavailable: ${e.message})"
     }
 
+    // ---- Waiting screen ------------------------------------------------------------------
+
+    fun ambient(): AmbientInfo = ambient("GET", null)
+    fun addAmbientPhoto(jpeg: ByteArray): AmbientInfo = ambient("POST", jpeg)
+    fun clearAmbientPhotos(): AmbientInfo = ambient("DELETE", null)
+
+    private fun ambient(method: String, body: ByteArray?): AmbientInfo {
+        val conn = open(ReceiverProtocol.PATH_AMBIENT).apply { requestMethod = method }
+        try {
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "image/jpeg")
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
+            }
+            val text = readText(conn)
+            if (conn.responseCode != 200) {
+                val error = runCatching { ReceiverProtocol.json.decodeFromString(CommandResult.serializer(), text).error }.getOrNull()
+                throw ReceiverException(error ?: "The TV replied HTTP ${conn.responseCode}")
+            }
+            return ReceiverProtocol.json.decodeFromString(AmbientInfo.serializer(), text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Sends [command]; returns the TV's status right after executing it. */
     fun send(command: Command): ReceiverStatus {
         val body = ReceiverProtocol.json.encodeToString(Command.serializer(), command)

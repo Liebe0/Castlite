@@ -51,7 +51,10 @@ import com.castlite.phone.ui.components.SeekPreview
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.castlite.phone.ui.screens.DevicesActions
 import com.castlite.phone.ui.screens.DevicesScreen
+import com.castlite.phone.media.PhoneLibrary
 import com.castlite.phone.ui.screens.HomeActions
+import com.castlite.phone.ui.screens.LibraryActions
+import com.castlite.phone.ui.screens.LibraryScreen
 import com.castlite.phone.ui.screens.HomeScreen
 import com.castlite.phone.ui.screens.NowPlayingScreen
 import com.castlite.phone.ui.screens.PlayerActions
@@ -61,8 +64,8 @@ import com.castlite.phone.ui.screens.ScanScreen
 import com.castlite.phone.ui.theme.Palette
 import kotlinx.coroutines.delay
 
-/** The app's screens. Navigation is a simple state machine — four screens don't need a nav library. */
-enum class Screen { HOME, DEVICES, PLAYER, SERVER, SCAN }
+/** The app's screens. Navigation is a simple state machine — a few screens don't need a nav library. */
+enum class Screen { HOME, DEVICES, PLAYER, SERVER, SCAN, LIBRARY }
 
 /** MIME filters for the system picker: video, photos and audio; multiple selection allowed. */
 private val PICKER_TYPES = arrayOf("video/*", "image/*", "audio/*")
@@ -154,7 +157,13 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                 Screen.HOME -> HomeScreen(
                     state = state,
                     actions = HomeActions(
+                        openLibrary = { screen = Screen.LIBRARY },
                         pickMedia = { picker.launch(PICKER_TYPES) },
+                        continueWatching = { entry -> vm.continueWatching(entry); screen = Screen.PLAYER },
+                        forgetWatching = vm::forgetWatching,
+                        savePlaylist = vm::savePlaylist,
+                        openPlaylist = vm::openPlaylist,
+                        deletePlaylist = vm::deletePlaylist,
                         pickFolder = { folderPicker.launch(null) },
                         addLink = vm::addLink,
                         chooseDevice = { screen = Screen.DEVICES },
@@ -231,6 +240,33 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                             preview = { media, at -> SeekPreview(vm.previews, media, at) },
                         )
                     }
+                }
+
+                Screen.LIBRARY -> {
+                    val libraryVm: LibraryViewModel = viewModel()
+                    val libraryState by libraryVm.state.collectAsStateWithLifecycle()
+                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { libraryVm.refresh() }
+                    // Also picks up new files, and a permission given in system settings.
+                    LifecycleResumeEffect(Unit) {
+                        libraryVm.refresh()
+                        onPauseOrDispose { }
+                    }
+                    LibraryScreen(
+                        state = libraryState,
+                        actions = LibraryActions(
+                            back = { screen = Screen.HOME },
+                            askPermission = {
+                                permission.launch(PhoneLibrary.permissionsToAsk())
+                            },
+                            showKind = libraryVm::showKind,
+                            showFolder = libraryVm::showFolder,
+                            search = libraryVm::search,
+                            toggle = libraryVm::toggle,
+                            clearSelection = libraryVm::clearSelection,
+                            addToQueue = { vm.addFromLibrary(it, cast = false); libraryVm.clearSelection(); screen = Screen.HOME },
+                            castNow = { vm.addFromLibrary(it, cast = true) { screen = Screen.PLAYER }; libraryVm.clearSelection(); screen = Screen.HOME },
+                        ),
+                    )
                 }
 
                 Screen.SCAN -> {

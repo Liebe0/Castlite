@@ -17,7 +17,12 @@ import com.castlite.phone.data.AppPrefs
 import com.castlite.phone.data.PowerChecks
 import com.castlite.phone.data.PowerStatus
 import com.castlite.phone.diagnostics.DiagnosticsReport
+import com.castlite.phone.data.Playlist
+import com.castlite.phone.data.Playlists
+import com.castlite.phone.data.WatchEntry
+import com.castlite.phone.data.WatchHistory
 import com.castlite.phone.media.CastMedia
+import com.castlite.phone.media.LibraryItem
 import com.castlite.phone.media.Compatibility
 import com.castlite.phone.media.MediaLibrary
 import com.castlite.phone.media.MediaResolver
@@ -73,6 +78,8 @@ data class MainUiState(
     val mirror: MirrorUiState = MirrorUiState.Idle,
     /** e.g. "Adding 34 files…" while a folder is being read. */
     val busy: String? = null,
+    val watching: List<WatchEntry> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
 ) {
     val slideDurationMs: Long get() = slideshow.durationMs
 
@@ -112,14 +119,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private data class Net(val lan: LanStatus, val server: ServerState, val requests: List<RequestLogEntry>)
     private data class Cast(val device: CastDevice?, val extras: List<CastDevice>, val session: CastSession?, val support: Map<String, TvSupport>, val macs: Map<String, String>)
     private data class Settings(val slideshow: SlideshowOptions, val repeat: RepeatMode, val power: PowerStatus, val dismissed: Boolean, val update: UpdateState)
-    private data class Transient(val resume: ResumePrompt?, val mirror: MirrorUiState, val busy: String?)
+    private data class Transient(val resume: ResumePrompt?, val mirror: MirrorUiState, val busy: String?, val watching: List<WatchEntry>, val playlists: List<Playlist>)
 
     val state: StateFlow<MainUiState> = combine(
         combine(LanMonitor(app).status, ServerMonitor.state, ServerMonitor.requests, ::Net),
         MediaLibrary.items,
         combine(CastManager.selectedDevice, CastManager.extraDevices, CastManager.session, CastManager.support, CastManager.macs, ::Cast),
         combine(CastManager.slideshow, CastManager.repeat, power, batteryPromptDismissed, updater.state, ::Settings),
-        combine(resumePrompt, MirrorManager.state, busy, ::Transient),
+        combine(resumePrompt, MirrorManager.state, busy, WatchHistory.items, Playlists.items, ::Transient),
     ) { net, media, cast, settings, transient ->
         MainUiState(
             lan = net.lan, server = net.server, media = media, requests = net.requests,
@@ -128,6 +135,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             update = settings.update, appVersion = updater.installedVersionName, repeat = settings.repeat,
             support = cast.device?.let { cast.support[it.id] }, extraDevices = cast.extras, macs = cast.macs,
             resumePrompt = transient.resume, mirror = transient.mirror, busy = transient.busy,
+            watching = transient.watching, playlists = transient.playlists,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
 
@@ -148,6 +156,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             MediaServerService.start(getApplication())
         }
     }
+
+    /** Files ticked in the "Your phone" screen; [cast] starts them right away. */
+    fun addFromLibrary(items: List<LibraryItem>, cast: Boolean, onCasting: () -> Unit = {}) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            busy.value = if (items.size > 3) "Adding ${items.size} files…" else null
+            val resolved = withContext(Dispatchers.IO) { items.mapNotNull { resolver.resolve(Uri.parse(it.uri), it.name, it.mimeType, it.sizeBytes) } }
+            busy.value = null
+            if (resolved.isEmpty()) return@launch run { localMessages.tryEmit("Those files couldn't be opened.") }
+            MediaLibrary.add(resolved)
+            MediaServerService.start(getApplication())
+            if (!cast) return@launch run { localMessages.tryEmit(if (resolved.size == 1) "Added ${resolved.first().displayName}" else "Added ${resolved.size} items") }
+            // Already in the queue? Then that entry is cast.
+            val index = MediaLibrary.items.value.indexOfFirst { it.contentUri == resolved.first().contentUri }
+            if (CastManager.selectedDevice.value == null) localMessages.tryEmit("Added to the queue. Choose a TV to cast to.")
+            else if (index >= 0 && requestCast(index)) onCasting()
+        }
+    }
+
+    // ---- Continue watching, playlists -----------------------------------------------------
+
+    /** Carries on where [entry] was stopped. */
+    fun continueWatching(entry: WatchEntry) {
+        if (MediaLibrary.items.value.none { it.contentUri == entry.media.contentUri }) MediaLibrary.add(listOf(entry.media))
+        val index = MediaLibrary.items.value.indexOfFirst { it.contentUri == entry.media.contentUri }
+        CastManager.cast(index, entry.positionMs)
+    }
+
+    fun forgetWatching(entry: WatchEntry) = CastManager.forgetPosition(entry.media)
+
+    fun savePlaylist(name: String) {
+        Playlists.save(name, MediaLibrary.items.value)
+        localMessages.tryEmit("Playlist saved")
+    }
+
+    /** Opens a playlist in the queue; while casting, it's added behind what's there. */
+    fun openPlaylist(playlist: Playlist) {
+        viewModelScope.launch {
+            val usable = withContext(Dispatchers.IO) { playlist.items.filter { resolver.isReadable(it) } }
+            val missing = playlist.items.size - usable.size
+            if (usable.isEmpty()) return@launch run { localMessages.tryEmit("The files of \"${playlist.name}\" are no longer on this phone.") }
+            if (CastManager.session.value == null) MediaLibrary.replaceAll(usable) else MediaLibrary.add(usable)
+            localMessages.tryEmit("\"${playlist.name}\" is in the queue" + if (missing > 0) " ($missing missing)" else "")
+            MediaServerService.start(getApplication())
+        }
+    }
+
+    fun deletePlaylist(playlist: Playlist) = Playlists.delete(playlist.id)
 
     /** Everything playable in a folder (and its sub-folders), with matching subtitles. */
     fun onFolderPicked(tree: Uri?) {
@@ -265,6 +321,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 MediaLibrary.removeAll(missing.map { it.id }.toSet())
                 localMessages.tryEmit("Removed ${missing.size} file(s) that are no longer available")
             }
+            withContext(Dispatchers.IO) { WatchHistory.items.value.filterNot { it.media.isRemote || resolver.isReadable(it.media) } }
+                .forEach { WatchHistory.remove(it.media.contentUri) }
         }
     }
 

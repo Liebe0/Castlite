@@ -39,6 +39,9 @@ object MediaLibrary {
         current + newItems.filter { it.contentUri !in known }
     }
 
+    /** Swaps the whole queue (opening a playlist). */
+    fun replaceAll(newItems: List<CastMedia>) = change { newItems.distinctBy { it.contentUri } }
+
     fun remove(id: String) = change { list -> list.filterNot { it.id == id } }
 
     fun removeAll(ids: Set<String>) = change { list -> list.filterNot { it.id in ids } }

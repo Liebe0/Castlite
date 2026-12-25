@@ -169,12 +169,16 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: @Compo
 
 /** Gradient-filled tile with the media kind's icon; the thumbnail loads on top when possible. */
 @Composable
-fun MediaThumbnail(media: CastMedia, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(14.dp), iconSize: Dp = 24.dp) {
-    Box(modifier.clip(shape).background(media.kind.gradient()), contentAlignment = Alignment.Center) {
-        Icon(media.kind.icon(), contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(iconSize))
-        if (media.kind == MediaKind.IMAGE || media.kind == MediaKind.VIDEO) {
+fun MediaThumbnail(media: CastMedia, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(14.dp), iconSize: Dp = 24.dp) =
+    KindThumbnail(media.kind, media.contentUri, modifier, shape, iconSize)
+
+@Composable
+fun KindThumbnail(kind: MediaKind, uri: String, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(14.dp), iconSize: Dp = 24.dp) {
+    Box(modifier.clip(shape).background(kind.gradient()), contentAlignment = Alignment.Center) {
+        Icon(kind.icon(), contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(iconSize))
+        if (kind == MediaKind.IMAGE || kind == MediaKind.VIDEO) {
             AsyncImage(
-                model = media.contentUri,
+                model = uri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
