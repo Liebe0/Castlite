@@ -111,6 +111,15 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <!-- After an update: resume "Pick videos with the TV remote". -->
+        <receiver
+            android:name=".server.RestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares diagnostics reports. -->
         <provider
             android:name="androidx.core.content.FileProvider"

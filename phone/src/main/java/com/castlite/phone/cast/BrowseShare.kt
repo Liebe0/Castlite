@@ -65,7 +65,15 @@ object BrowseShare : BrowseSource {
         prefs = AppPrefs(app)
         _enabled.value = prefs.browseFromTv
         scope.launch { keepLinked() }
-        if (_enabled.value) MediaServerService.start(app)
+    }
+
+    /**
+     * Brings the server back if browsing is on: when the app is opened and after an update.
+     * Not from [init], because Android may start the app's process in the background, where
+     * foreground services must not be started.
+     */
+    fun ensureRunning() {
+        if (_enabled.value && ServerMonitor.state.value !is ServerState.Running) MediaServerService.start(app)
     }
 
     fun setEnabled(on: Boolean) {

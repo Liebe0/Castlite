@@ -72,7 +72,7 @@ fun TvExtrasScreen(state: TvExtrasUiState, actions: TvExtrasActions) {
             .padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = actions.back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Palette.TextPrimary) }
             Column {
                 Text("TV extras", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)

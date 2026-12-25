@@ -42,6 +42,7 @@ class CastLiteApp : Application(), SingletonImageLoader.Factory {
             val changed = field != value
             field = value
             if (value) updater.onForeground() else if (changed) updater.onBackground()
+            if (value) BrowseShare.ensureRunning()
         }
 
     override fun onCreate() {

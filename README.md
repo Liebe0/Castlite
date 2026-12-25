@@ -7,14 +7,22 @@ Send videos, photos and music from an Android phone to a TV on the same Wi-Fi �
 - **Almost any Android TV / Google TV box** through the small **CastLite TV** receiver app in this repo.
 
 <p>
-<img src="docs/screenshots/phone_home_queue.png" width="200" alt="Queue">
-<img src="docs/screenshots/phone_player_video.png" width="200" alt="Now playing">
+<img src="docs/screenshots/phone_home_continue_watching.png" width="200" alt="Home">
+<img src="docs/screenshots/phone_library_selecting.png" width="200" alt="Videos on the phone">
+<img src="docs/screenshots/phone_player_all_controls.png" width="200" alt="Now playing">
+<img src="docs/screenshots/phone_extras.png" width="200" alt="TV extras">
+</p>
+<p>
 <img src="docs/screenshots/phone_devices_found.png" width="200" alt="Choose a TV">
 <img src="docs/screenshots/phone_home_casting.png" width="200" alt="Casting">
 </p>
 <p>
 <img src="docs/screenshots/tv_idle.png" width="400" alt="TV: ready to cast">
 <img src="docs/screenshots/tv_video_overlay.png" width="400" alt="TV: video">
+</p>
+<p>
+<img src="docs/screenshots/tv_browse.png" width="400" alt="TV: browse the phone">
+<img src="docs/screenshots/tv_video_menu.png" width="400" alt="TV: audio, subtitles, speed">
 </p>
 <p>
 <img src="docs/screenshots/tv_audio.png" width="400" alt="TV: music">
@@ -27,11 +35,14 @@ Send videos, photos and music from an Android phone to a TV on the same Wi-Fi �
 
 | | |
 |---|---|
-| **Add media** | System picker (many at once), **a whole folder** (sorted naturally, subtitles paired automatically), **web links** (.mp4/.mp3/.jpg or live **.m3u8**), and **Share → CastLite / Open with CastLite** from any app. The queue is saved and survives restarts. |
+| **Add media** | **Browse my phone** (videos, photos and music by folder, with search), system picker (many at once), **a whole folder** (sorted naturally, subtitles paired automatically), **web links** (.mp4/.mp3/.jpg or live **.m3u8**), and **Share → CastLite / Open with CastLite** from any app. The queue is saved and survives restarts; keep favourites as **playlists**. |
 | **Discover** | DLNA renderers via SSDP · CastLite TV apps via mDNS/NSD · **scan the QR code on the TV** · "Enter IP" fallback (remembered). A TV seen both ways (Android TVs often have built-in DLNA) is listed once. |
 | **Other routers** | Several routers in a row (fiber router → router 2 → router 3)? **Search other routers** finds TVs on the networks above the phone's and casts to them without switching Wi-Fi. See [below](#tvs-on-other-routers). |
-| **Control** | Play / pause, seek, previous / next, jump to any item, stop, TV volume, re-send, **repeat (off / all / one)**, **shuffle**. |
-| **Resume** | Long videos/songs remember where you stopped: "Continue watching? Resume at 12:34 / Start over". |
+| **Control** | Play / pause, seek (with **preview pictures** while dragging), previous / next, jump to any item, stop, TV volume, re-send, **repeat (off / all / one)**, **shuffle**, **speed 0.5–2×**, **sleep timer**. |
+| **Audio & subtitle tracks** | Pick the language of films with several audio tracks, use subtitles built into the file, change subtitle size and timing — from the phone or with **▼** on the remote (CastLite TV app). |
+| **Resume** | Long videos/songs remember where you stopped, and Home shows them under **Continue watching**. |
+| **Pick on the TV** | Browse the phone's videos with the TV remote; the phone stays in your pocket (*TV extras*). See [below](#tv-extras). |
+| **From a computer** | Open the TV's address in a browser and drop a film on the page — nothing to install. |
 | **Will it play?** | Each file's codecs are read on the phone and compared with what the TV can decode (CastLite TV app reports its decoders; DLNA TVs list accepted formats) → "May not play: DTS audio" *before* you cast. |
 | **Subtitles** | Add a `.srt`/`.vtt` to any video (or keep it next to the video in a folder). The CastLite TV app shows them (toggle from the phone or the remote's CC key); DLNA TVs get them best-effort. |
 | **Slideshows** | 3/5/8/15 s per photo, crossfade/slide/zoom transitions, slow pan-and-zoom, and **music behind the photos** (CastLite TV app). |
@@ -40,7 +51,7 @@ Send videos, photos and music from an Android phone to a TV on the same Wi-Fi �
 | **Screen mirroring** | Show the whole phone screen (with sound on Android 10+) on the CastLite TV app, low-latency H.264, follows rotation. |
 | **Anywhere controls** | Lock-screen player, notification, **Quick Settings tile**, **home-screen widget**, volume keys → TV volume. |
 | **TV app** | Starts with the TV and listens in the background; **opens itself** when you cast. ExoPlayer video & audio (HLS too), photos, full remote/D-pad support. |
-| **TV waiting screen** | A living background (aurora light, silk ribbons, drifting stars, signal rings around the QR code). After 2 quiet minutes it becomes a big clock that slowly wanders (no burn-in); any key brings the connect screen back. |
+| **TV waiting screen** | A living background (aurora light, silk ribbons, drifting stars, signal rings around the QR code). After 2 quiet minutes it becomes a big clock that slowly wanders (no burn-in); any key brings the connect screen back. Add **your own photos** and the **weather** in *TV extras*. |
 | **Phone locked** | Keeps casting with the screen off and resumes after Wi-Fi drops. See [below](#when-the-phone-is-locked). |
 | **Diagnostics** | *Network & server → Send diagnostics*: one text file with what the phone and TV did, the TV's formats and recent errors. |
 | **Auto-update** | Both apps update themselves from this repo's releases — the TV even while it shows another app (Android 12+). |
@@ -95,12 +106,15 @@ receives the whole queue in one `load` command and runs it locally.
 Plain HTTP + JSON on port **8766**, defined once in the `protocol` module and used by both apps:
 
 ```
-GET  /api/info     → {"name":"Living Room TV","model":"…","appVersion":"1.0.0","apiVersion":1}
+GET  /api/info     → {"name":"Living Room TV","model":"…","appVersion":"1.0.0","apiVersion":3}
 GET  /api/status   → {"state":"PLAYING","index":0,"count":3,"positionMs":61000,"durationMs":754000,"volumePercent":40,…}
 POST /api/command  ← {"action":"load","items":[{"url":"http://…","title":"…","mimeType":"video/mp4","type":"VIDEO"}],"startIndex":0,"slideDurationMs":5000}
                      {"action":"play"} {"action":"pause"} {"action":"stop"} {"action":"next"} {"action":"previous"}
                      {"action":"seek","positionMs":90000} {"action":"jump","index":2} {"action":"volume","percent":30}
                      {"action":"repeat","mode":"ALL"} {"action":"subtitles","enabled":false}
+                     (audio/subtitle tracks, subtitle style, speed, weather: see protocol/Protocol.kt)
+GET/POST/DELETE /api/ambient → photos of the waiting screen
+GET  /              → the "cast from a computer" page
 GET  /api/diagnostics → plain-text device info, decoders and the TV app's log
 TCP  :8767            ← screen mirroring stream ("CLMR" header, H.264 + PCM frames; see protocol/Mirror.kt)
 TCP  :8768            ← reverse tunnel for phones behind another router ("CLTN1" header; see protocol/Tunnel.kt)
@@ -110,7 +124,8 @@ TCP  :8768            ← reverse tunnel for phones behind another router ("CLTN
 "may not play" warnings.
 
 You can drive a TV from a laptop with `curl`, e.g.
-`curl -d '{"action":"pause"}' http://192.168.1.60:8766/api/command`.
+`curl -d '{"action":"pause"}' http://192.168.1.60:8766/api/command`. Requests that a web
+page from somewhere else makes through your browser are refused.
 
 ### Adding Google Cast later
 
@@ -183,7 +198,7 @@ and the TV is on the same Wi-Fi.
 ### Automatic updates
 
 ```
-git push ─► GitHub Actions: tests ─► build (versionCode = 100 + run) ─► Release "CastLite 1.1.<run>"
+git push ─► GitHub Actions: tests ─► build (versionCode = 100 + run) ─► Release "CastLite 1.2.<run>"
                                                                         ├─ CastLite-phone.apk
                                                                         ├─ CastLite-TV.apk
                                                                         └─ update.json  (version, SHA-256, size)
@@ -214,12 +229,18 @@ phone / TV app ─► releases/latest/download/update.json ─► newer? downloa
 - The phone's *Network & server* screen shows the installed version and a
   **Check for updates** button; the TV shows its version next to the logo.
 - Releases are public because the repository is public; only the 10 newest builds are kept.
-- Local (Android Studio) builds are "1.1.0-dev" and will update to the latest release.
+- Local (Android Studio) builds are "1.2.0-dev" and will update to the latest release.
 
 ### Signing
-Debug builds are signed with `keystore/debug.keystore` (committed on purpose, password
-`android`), so every CI build installs **over** the previous one. It's a debug key —
-don't use it for anything you publish.
+Release builds are first signed with `keystore/debug.keystore`. That key is public (it's in
+this repository), so on its own it doesn't prove who made an update.
+
+Add a repository secret **`SIGNING_KEY`** and releases are signed with your private key
+instead (`scripts/sign-release.sh`). Its value is `<password>:<base64 of the .p12 file>`.
+`keystore/signing.lineage` proves to Android 9+ that the new key follows the old one, so the
+apps should update without being reinstalled; Android 7–8 keep using the old key. **Keep a
+backup of the key**: without it you can't publish updates for the installed apps any more.
+`update.json` says which key was used (`signedWith`).
 
 ## Using it
 
@@ -230,8 +251,8 @@ don't use it for anything you publish.
    the phone's normal camera app works too — it opens CastLite and connects.
 3. Tap **Cast** (or tap any item to start from it). The now-playing screen has seek,
    play/pause, previous/next, volume and the queue.
-4. On the TV remote (CastLite TV app): **OK** play/pause · **◀ ▶** seek 10 s (photos: previous/next) ·
-   **CH ▲▼ / ⏭ ⏮** next/previous item · **▲▼** show info · **BACK** stop.
+4. On the TV remote (CastLite TV app): **OK** play/pause · **◀ ▶** skip 10 s, hold to go faster
+   (photos: previous/next) · **▼** audio, subtitles, speed · **CH ▲▼ / ⏭ ⏮** next/previous item · **BACK** stop.
 
 The status chip in the phone's top-right corner (*Ready* / *Idle* / *Offline*) opens **Network & server**: the phone's
 address, the server URL (open it in any browser to test without a TV), every file URL,
@@ -273,6 +294,21 @@ Wi-Fi" (LG) or "Network standby" (Android TV) option.
 **Quick Settings tile / widget**: pull down Quick Settings → edit (pencil) → drag
 *CastLite* in; long-press the home screen → Widgets → *CastLite*.
 
+## TV extras
+
+*Home → TV extras* (when a TV with the CastLite TV app is chosen):
+
+- **Pick videos with the TV remote** — switch it on, then press **OK** on the TV's waiting
+  screen. The TV gets a secret address for this phone's video list, and the phone keeps its
+  media server running (you'll see its notification). It pauses if you press *Stop* there or
+  restart the phone; opening CastLite brings it back. Switching it off ends the access.
+- **Your photos on the waiting screen** — up to 60, shrunk to Full HD and stored on the TV.
+- **Weather** — next to the clock. The phone looks up the town and the TV fetches the weather
+  from [open-meteo.com](https://open-meteo.com); only the town's name and position are sent.
+- **Cast from a computer** — open `http://<TV address>:8766` in a browser on the same network
+  and drop a film (and a subtitle file) on the page. Keep the page open while it plays: the
+  TV streams the film from it. Nothing is uploaded to the internet.
+
 ## TVs on other routers
 
 Many homes chain routers: **fiber router → router 2 → router 3**, each with its own Wi-Fi.
@@ -280,8 +316,8 @@ Discovery (mDNS, SSDP) uses multicast, which stops at every router, and the TV n
 *pulls* the video from the phone — which router 3's NAT blocks. CastLite handles this when
 the TV is **upstream** of the phone (the phone on router 3, TVs on routers 2 and 1):
 
-1. **Finding them** — *Choose a TV → TVs on another router? → Search* (also runs once by
-   itself). The phone traces the route out (`ping` with TTL 1, 2, 3 reveals each router),
+1. **Finding them** — *Choose a TV → TVs on another router? → Search* (later it also runs by
+   itself, but only on networks where you started it before). The phone traces the route out (`ping` with TTL 1, 2, 3 reveals each router),
    asks its router for its outside address, then asks every address on those networks
    directly: "CastLite TV?" (port 8766) and "media renderer?" (unicast SSDP). Found TVs are
    listed under **On other routers** and remembered.
@@ -354,6 +390,9 @@ Requirements: JDK 17+ and the Android SDK (platform 35) — Android Studio cover
 | `ProtocolTest`, `ReceiverCastControllerTest` | JSON format; phone client ↔ real TV API server end to end, errors, lost connection |
 | `QueueCursorTest`, `MediaLibraryTest`, `FileNamesTest` | Queue navigation, reordering, ids, host validation |
 | `PlaybackEngineSeekTest`, `EndCheckTest` | The real TV player (ExoPlayer under Robolectric) streaming a 2:30 video over HTTP: phone seek to 1:20, remote ±10 s, a seek that must fetch a later part of the file, seeking through the other-router tunnel, a file without a seek index (keeps playing instead of restarting); early-end detection |
+| `ProtocolV3Test`, `BrowserCastTest`, `BrowseRoutesTest`, `OpenMeteoTest`, `TitlesTest` | Tracks, speed and old-app compatibility; casting from a web page (lost pieces, ranges, foreign pages refused); the phone's list for the TV remote; weather parsing; readable titles |
+| `WatchTrackerTest`, `SleepTimerTest`, `LibraryAndShelfTest`, `InstallTrackerTest` | Which positions are remembered or forgotten, retry position, sleep timer, folders and search, playlists, Continue watching, lost update dialogs |
+| `SkipControlTest`, `SeekGuardTest`, `TrackLabelsTest`, `BrowseAndAmbientTest` | Hold-to-skip, wrong landings after a skip, track names, picking a video with the remote, waiting-screen photos and weather |
 | `PhoneScreensTest`, `TvScreensTest` | Render every screen (Paparazzi) |
 
 ## Troubleshooting
@@ -362,7 +401,8 @@ Requirements: JDK 17+ and the Android SDK (platform 35) — Android Studio cover
   ("AP / client isolation" blocks devices from seeing each other). On LG, enable *LG Connect Apps*.
   TV behind another router? Use *Choose a TV → TVs on another router? → Search*
   ([how it works](#tvs-on-other-routers)).
-- **Skipping restarts the video** — fixed in 1.1.9 for the cases we know: if the stream from
+- **Skipping restarts the video** — handled in 1.1.9 and 1.2 for the cases we know: the TV checks where
+  every skip landed and reloads at the right place if it ended up near the start; if the stream from
   the phone ends early, the TV now continues from where it stopped instead of finishing (with
   repeat on, that used to restart at 0:00); and a file with no seek index (some recorders and
   downloaders write those) keeps playing and says *"This video can't be skipped through"*.
@@ -373,9 +413,10 @@ Requirements: JDK 17+ and the Android SDK (platform 35) — Android Studio cover
 - **LG says "file not supported"** — the phone shows *"didn't start … can't play this format"*.
   LG plays H.264/H.265 MP4 and MKV well; some codecs (e.g. DTS audio, AV1 on older models) aren't supported.
 - **Android TV shows "This TV can't decode this file (video/hevc …)"** — the TV's hardware
-  lacks that codec. Convert to H.264/AAC MP4, or try the DLNA path if the TV has one.
+  lacks that codec. Use a H.264/AAC MP4, or try the DLNA path if the TV has one.
 - **Playback stops with the phone screen off** — tap *Allow* on the "Keep casting when your
   phone locks" card (or *Network & server → Allow background use*). Xiaomi/Huawei/OnePlus
   also need *No restrictions* (and *Autostart* on Xiaomi) in their own battery settings.
-- **Wi-Fi dropped** — the phone shows a red banner; when Wi-Fi is back, tap **Retry** to
-  resume from where it stopped.
+- **Wi-Fi dropped** — the phone shows a red banner; when Wi-Fi is back, casting
+  continues by itself, also if the phone got a new address. If not, tap **Retry**: it starts
+  where it stopped.
