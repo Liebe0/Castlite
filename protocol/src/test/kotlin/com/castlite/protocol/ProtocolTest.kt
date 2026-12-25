@@ -185,3 +185,29 @@ class TvQrCodeTest {
         assertEquals(null, TvQrCode.parse("999.1.1.1"))
     }
 }
+
+class ProtocolV3Test {
+    private val json = ReceiverProtocol.json
+
+    @org.junit.Test fun newCommandsSurviveTheTrip() {
+        val commands = listOf(
+            Command.SelectTrack(TrackKind.AUDIO, "1:0"),
+            Command.SetSubtitleStyle(SubtitleStyle(130, -750)),
+            Command.SetSpeed(1.25f),
+        )
+        for (c in commands) {
+            org.junit.Assert.assertEquals(c, json.decodeFromString(Command.serializer(), json.encodeToString(Command.serializer(), c)))
+        }
+    }
+
+    @org.junit.Test fun olderTvAppsDontOfferSpeedOrTracks() {
+        val old = json.decodeFromString(ReceiverStatus.serializer(), """{"state":"PLAYING","index":0,"count":1,"positionMs":5000}""")
+        org.junit.Assert.assertNull(old.speed)
+        org.junit.Assert.assertTrue(old.audioTracks.isEmpty())
+    }
+
+    @org.junit.Test fun subtitleStyleIsKeptWithinLimits() {
+        org.junit.Assert.assertEquals(SubtitleStyle(250, 60_000), SubtitleStyle(900, 999_999).coerced())
+        org.junit.Assert.assertEquals(SubtitleStyle(50, -60_000), SubtitleStyle(1, -999_999).coerced())
+    }
+}

@@ -12,15 +12,16 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.castlite.protocol.Command
 import com.castlite.protocol.MediaType
 import com.castlite.protocol.QueueItem
@@ -28,6 +29,9 @@ import com.castlite.protocol.ReceiverState
 import com.castlite.protocol.ReceiverStatus
 import com.castlite.protocol.RepeatMode
 import com.castlite.protocol.SlideshowOptions
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackInfo
+import com.castlite.protocol.TrackKind
 import com.castlite.tv.TvLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,6 +44,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 import kotlin.math.roundToInt
+
+/** Rows of the playback menu, top to bottom. */
+enum class MenuRow { AUDIO, SUBTITLES, SUBTITLE_SIZE, SUBTITLE_TIMING, SPEED }
 
 /** Everything the TV screens render. */
 data class TvUiState(
@@ -68,6 +75,15 @@ data class TvUiState(
     val lastMessage: String? = null,
     /** Bumped to make the photo screen request the current photo again. */
     val imageAttempt: Int = 0,
+    /** Audio languages and subtitle tracks of the current video. */
+    val audioTracks: List<TrackInfo> = emptyList(),
+    val subtitleTracks: List<TrackInfo> = emptyList(),
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    val speed: Float = 1f,
+    /** Where ◀ ▶ on the remote will jump to, while the key is held. */
+    val scrubMs: Long? = null,
+    /** The highlighted row of the playback menu (▼ on the remote), or null when it's closed. */
+    val menuRow: MenuRow? = null,
 ) {
     val isIdle: Boolean get() = item == null
     val isPlaying: Boolean get() = state == ReceiverState.PLAYING
@@ -87,11 +103,16 @@ data class TvUiState(
 class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
 
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
+    private val subtitleDelay = SubtitleDelay()
+    private val skip = SkipControl()
+    private val seekGuard = SeekGuard()
+    private var skipJob: Job? = null
 
     val player: ExoPlayer = ExoPlayer.Builder(
         context,
         // Falls back to another decoder (e.g. software) if the TV's primary one fails.
-        DefaultRenderersFactory(context).setEnableDecoderFallback(true),
+        CastLiteRenderers(context, subtitleDelay).setEnableDecoderFallback(true),
     )
         // Buffer up to 2 minutes ahead (default ~50 s) so short gaps — the phone locking,
         // Wi-Fi power-save, roaming — never reach the screen.
@@ -101,14 +122,18 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 .build(),
         )
         // Keep retrying the phone for a while instead of failing on the first timeouts.
-        .setMediaSourceFactory(DefaultMediaSourceFactory(context).setLoadErrorHandlingPolicy(PatientLoadErrorPolicy()))
+        // Songs without a seek table can still be skipped through (position is estimated).
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(context, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true))
+                .setLoadErrorHandlingPolicy(PatientLoadErrorPolicy()),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
         )
         .build()
 
-    private val _ui = MutableStateFlow(TvUiState(volumePercent = readVolume()))
+    private val _ui = MutableStateFlow(TvUiState(volumePercent = readVolume(), subtitleStyle = SubtitleStyle(sizePercent = prefs.getInt(PREF_SUBTITLE_SIZE, 100))))
     val ui: StateFlow<TvUiState> = _ui.asStateFlow()
 
     private var plan = QueuePlan(emptyList(), emptyList(), emptyList())
@@ -141,6 +166,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 if (plan.musicMode) return // background music: the photos drive the state
                 _ui.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
                 if (playbackState == Player.STATE_READY) {
+                    checkSeekArrived()
                     reconnectAttempts = 0
                     _ui.update {
                         val cleared = if (it.warning == RECONNECTING) it.copy(warning = null) else it
@@ -204,8 +230,17 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 val videoBroken = tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
                 val audioBroken = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
                 if (videoBroken || audioBroken) TvLog.log("player", "Unsupported track(s): video=$videoBroken audio=$audioBroken")
+                val audioTracks = trackList(tracks, C.TRACK_TYPE_AUDIO)
+                val subtitleTracks = trackList(tracks, C.TRACK_TYPE_TEXT)
                 _ui.update {
                     it.copy(
+                        audioTracks = audioTracks,
+                        subtitleTracks = subtitleTracks,
+                        subtitlesEnabled = when {
+                            subtitleTracks.isNotEmpty() -> subtitleTracks.any { t -> t.selected }
+                            it.item?.subtitleUrl != null -> it.subtitlesEnabled
+                            else -> null
+                        },
                         warning = when {
                             videoBroken && !audioBroken -> "This TV can't decode the video track — playing sound only."
                             audioBroken && !videoBroken -> "This TV can't decode the audio track — playing without sound."
@@ -234,6 +269,9 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             is Command.SetVolume -> setVolume(command.percent)
             is Command.SetRepeat -> _ui.update { it.copy(repeat = command.mode) }
             is Command.SetSubtitles -> setSubtitles(command.enabled)
+            is Command.SelectTrack -> selectTrack(command.kind, command.id)
+            is Command.SetSubtitleStyle -> setSubtitleStyle(command.style)
+            is Command.SetSpeed -> setSpeed(command.speed)
         }
     }
 
@@ -252,6 +290,10 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             error = s.error ?: s.warning,
             repeat = s.repeat,
             subtitlesEnabled = s.subtitlesEnabled,
+            audioTracks = s.audioTracks,
+            subtitleTracks = s.subtitleTracks,
+            subtitleStyle = s.subtitleStyle,
+            speed = s.speed,
         )
     }
 
@@ -310,14 +352,21 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
         reconnectJob?.cancel()
         reconnectAttempts = 0
         tickerJob?.cancel()
+        cancelSkip()
+        seekGuard.cancel()
+        subtitleDelay.delayMs = 0
         player.stop()
         player.clearMediaItems()
+        player.setPlaybackSpeed(1f)
         player.repeatMode = Player.REPEAT_MODE_OFF
         plan = QueuePlan(emptyList(), emptyList(), emptyList())
         cursor = QueueCursor()
         if (message != null) TvLog.log("queue", "Stopped: $message")
         _ui.update {
-            TvUiState(volumePercent = readVolume(), phone = it.phone, lastMessage = message, slideshow = it.slideshow, repeat = it.repeat)
+            TvUiState(
+                volumePercent = readVolume(), phone = it.phone, lastMessage = message, slideshow = it.slideshow, repeat = it.repeat,
+                subtitleStyle = SubtitleStyle(sizePercent = it.subtitleStyle.sizePercent),
+            )
         }
     }
 
@@ -338,9 +387,31 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             return
         }
         earlyEndRetries = 0
+        seekGuard.onSeek(target)
         player.seekTo(target)
         syncPosition()
         showOverlay()
+    }
+
+    /**
+     * Safety net: whatever the reason, if the player says it's near the start again right
+     * after being sent somewhere else, load the video afresh at the wanted position.
+     */
+    private fun checkSeekArrived() {
+        val item = cursor.current ?: return
+        when (seekGuard.onReady(player.currentPosition)) {
+            SeekGuard.Verdict.OK -> Unit
+            SeekGuard.Verdict.RETRY -> {
+                TvLog.log("seek", "Landed at ${player.currentPosition} ms instead of ${seekGuard.target} ms — reloading at that position")
+                player.setMediaItem(mediaItemFor(item), seekGuard.target)
+                player.prepare()
+            }
+            SeekGuard.Verdict.GIVE_UP -> {
+                TvLog.log("seek", "Still at ${player.currentPosition} ms after reloading (seekable ${player.isCurrentMediaItemSeekable})")
+                _ui.update { it.copy(warning = "This video can't be skipped through.") }
+                showOverlay()
+            }
+        }
     }
 
     /**
@@ -360,9 +431,155 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
         return true
     }
 
-    private fun seekBy(deltaMs: Long) {
-        val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
-        seekTo((player.currentPosition + deltaMs).coerceIn(0, duration))
+    // ---- ◀ ▶ on the remote --------------------------------------------------------
+
+    /** One press or key repeat; the jump is made shortly after the key is released. */
+    private fun skipPress(direction: Int, event: KeyEvent) {
+        if (!player.currentTimeline.isEmpty && !player.isCurrentMediaItemSeekable) return seekTo(player.currentPosition) // explains why
+        val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0
+        val target = skip.onPress(direction, event.repeatCount > 0, player.currentPosition, duration, event.eventTime)
+        _ui.update { it.copy(scrubMs = target) }
+        showOverlay(autoHide = false)
+        // Normally replaced by the key-up; covers remotes that never send one.
+        commitSkipAfter(SKIP_NO_RELEASE_MS)
+    }
+
+    private fun commitSkipAfter(delayMs: Long) {
+        skipJob?.cancel()
+        skipJob = scope.launch {
+            delay(delayMs)
+            commitSkip()
+        }
+    }
+
+    private fun commitSkip() {
+        val target = skip.targetMs ?: return
+        cancelSkip()
+        seekTo(target)
+    }
+
+    private fun cancelSkip() {
+        skipJob?.cancel()
+        skip.clear()
+        _ui.update { it.copy(scrubMs = null) }
+    }
+
+    // ---- Audio languages, subtitles, speed ------------------------------------------
+
+    private fun trackList(tracks: Tracks, type: Int): List<TrackInfo> {
+        val list = mutableListOf<TrackInfo>()
+        tracks.groups.forEachIndexed { g, group ->
+            if (group.type != type) return@forEachIndexed
+            for (t in 0 until group.length) {
+                if (!group.isTrackSupported(t)) continue
+                val f = group.getTrackFormat(t)
+                val label = TrackLabels.of(
+                    number = list.size + 1,
+                    language = f.language,
+                    title = f.label ?: if (type == C.TRACK_TYPE_TEXT && f.id?.contains(EXTERNAL_SUBTITLE_ID) == true) "Subtitle file" else null,
+                    channels = if (type == C.TRACK_TYPE_AUDIO) f.channelCount.coerceAtLeast(0) else 0,
+                    forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+                )
+                list += TrackInfo("$g:$t", label, group.isTrackSelected(t))
+            }
+        }
+        return list
+    }
+
+    fun selectTrack(kind: TrackKind, id: String) {
+        val (g, t) = id.split(':').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: throw IllegalArgumentException("Unknown track")
+        val type = if (kind == TrackKind.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+        val group = player.currentTracks.groups.getOrNull(g)?.takeIf { it.type == type && t in 0 until it.length }
+            ?: throw IllegalArgumentException("That track isn't in this video")
+        val language = group.getTrackFormat(t).language
+        TvLog.log("tracks", "$kind → $id ($language)")
+        if (kind == TrackKind.SUBTITLES) subtitlesWanted = true
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, t))
+            // The next episode uses the same language.
+            .apply { if (kind == TrackKind.AUDIO) setPreferredAudioLanguage(language) else setPreferredTextLanguage(language) }
+            .build()
+        showOverlay()
+    }
+
+    fun setSubtitleStyle(style: SubtitleStyle) {
+        val s = style.coerced()
+        subtitleDelay.delayMs = s.delayMs
+        prefs.edit().putInt(PREF_SUBTITLE_SIZE, s.sizePercent).apply()
+        _ui.update { it.copy(subtitleStyle = s) }
+        showOverlay()
+    }
+
+    fun setSpeed(speed: Float) {
+        val s = speed.coerceIn(0.25f, 3f)
+        player.setPlaybackSpeed(s)
+        _ui.update { it.copy(speed = s) }
+        showOverlay()
+    }
+
+    // ---- Playback menu (▼ on the remote) ------------------------------------------------
+
+    private fun menuRows(): List<MenuRow> {
+        val s = _ui.value
+        return listOfNotNull(
+            MenuRow.AUDIO.takeIf { s.audioTracks.size > 1 },
+            MenuRow.SUBTITLES.takeIf { s.subtitleTracks.isNotEmpty() },
+            MenuRow.SUBTITLE_SIZE.takeIf { s.subtitlesEnabled == true },
+            MenuRow.SUBTITLE_TIMING.takeIf { s.subtitlesEnabled == true },
+            MenuRow.SPEED,
+        )
+    }
+
+    /** Keys while the menu is open. Returns false for keys the menu doesn't use. */
+    private fun handleMenuKey(keyCode: Int): Boolean {
+        val row = _ui.value.menuRow ?: return false
+        val rows = menuRows()
+        val at = rows.indexOf(row).coerceAtLeast(0)
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> _ui.update { it.copy(menuRow = rows[(at + 1).coerceAtMost(rows.lastIndex)]) }
+            KeyEvent.KEYCODE_DPAD_UP -> if (at == 0) closeMenu() else _ui.update { it.copy(menuRow = rows[at - 1]) }
+            KeyEvent.KEYCODE_DPAD_LEFT -> changeMenuValue(row, -1)
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> changeMenuValue(row, 1)
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_MENU -> closeMenu()
+            else -> return false
+        }
+        showOverlay(autoHide = false)
+        if (_ui.value.menuRow == null) showOverlay()
+        return true
+    }
+
+    private fun openMenu() {
+        cancelSkip()
+        _ui.update { it.copy(menuRow = menuRows().first()) }
+        showOverlay(autoHide = false)
+    }
+
+    private fun closeMenu() = _ui.update { it.copy(menuRow = null) }
+
+    private fun changeMenuValue(row: MenuRow, direction: Int) {
+        val s = _ui.value
+        when (row) {
+            MenuRow.AUDIO -> cycle(s.audioTracks, direction, allowOff = false)?.let { selectTrack(TrackKind.AUDIO, it.id) }
+            MenuRow.SUBTITLES -> {
+                val next = cycle(s.subtitleTracks, direction, allowOff = true)
+                if (next == null) setSubtitles(false) else selectTrack(TrackKind.SUBTITLES, next.id)
+            }
+            MenuRow.SUBTITLE_SIZE -> setSubtitleStyle(s.subtitleStyle.copy(sizePercent = s.subtitleStyle.sizePercent + direction * 10))
+            MenuRow.SUBTITLE_TIMING -> setSubtitleStyle(s.subtitleStyle.copy(delayMs = s.subtitleStyle.delayMs + direction * 250))
+            MenuRow.SPEED -> {
+                val i = SPEEDS.indexOfFirst { it >= s.speed - 0.01f }.let { if (it < 0) SPEEDS.lastIndex else it }
+                setSpeed(SPEEDS[(i + direction).coerceIn(SPEEDS.indices)])
+            }
+        }
+    }
+
+    /** The track after (or before) the selected one; null = "Off" when [allowOff]. */
+    private fun cycle(tracks: List<TrackInfo>, direction: Int, allowOff: Boolean): TrackInfo? {
+        if (tracks.isEmpty()) return null
+        val options: List<TrackInfo?> = if (allowOff) listOf(null) + tracks else tracks
+        val current = options.indexOfFirst { it?.selected == true }.coerceAtLeast(0)
+        return options[(current + direction).mod(options.size)]
     }
 
     /** Next item; with repeat-all it wraps around. Returns false at the end of the queue. */
@@ -403,6 +620,9 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
     fun setSubtitles(enabled: Boolean) {
         subtitlesWanted = enabled
         applySubtitlePreference()
+        val tracks = _ui.value.subtitleTracks
+        // Turning them on when the video didn't choose any itself: take the first track.
+        if (enabled && tracks.isNotEmpty() && tracks.none { it.selected }) selectTrack(TrackKind.SUBTITLES, tracks.first().id)
         _ui.update { if (it.subtitlesEnabled != null) it.copy(subtitlesEnabled = enabled) else it }
         showOverlay()
     }
@@ -454,9 +674,19 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
     fun handleKey(event: KeyEvent): Boolean {
         if (_ui.value.isIdle) return false
         if (event.action != KeyEvent.ACTION_DOWN) {
+            if (skip.targetMs != null && event.keyCode in SKIP_KEYS) commitSkipAfter(SKIP_SETTLE_MS)
             return event.keyCode in HANDLED_KEYS
         }
+        if (handleMenuKey(event.keyCode)) return true
         val isImage = cursor.current?.type == MediaType.IMAGE
+        if (skip.targetMs != null && event.keyCode !in SKIP_KEYS) {
+            when (event.keyCode) {
+                // OK jumps right away, BACK changes its mind.
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> return true.also { commitSkip() }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> return true.also { cancelSkip(); showOverlay() }
+                else -> cancelSkip()
+            }
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_HEADSETHOOK,
@@ -465,13 +695,15 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             KeyEvent.KEYCODE_MEDIA_PAUSE -> pause()
             KeyEvent.KEYCODE_MEDIA_STOP -> stop("Stopped")
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ->
-                if (isImage || _ui.value.state == ReceiverState.ERROR) next() else seekBy(SEEK_STEP_MS)
+                if (isImage || _ui.value.state == ReceiverState.ERROR) next() else skipPress(1, event)
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND ->
-                if (isImage) previous() else seekBy(-SEEK_STEP_MS)
+                if (isImage) previous() else skipPress(-1, event)
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> next()
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> previous()
-            KeyEvent.KEYCODE_CAPTIONS -> if (_ui.value.subtitlesEnabled != null) setSubtitles(!subtitlesWanted)
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU -> showOverlay()
+            KeyEvent.KEYCODE_CAPTIONS -> _ui.value.subtitlesEnabled?.let { setSubtitles(!it) }
+            KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> changeMenuValue(MenuRow.AUDIO, 1)
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (isImage) showOverlay() else openMenu()
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_INFO -> showOverlay()
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                 if (_ui.value.overlayVisible && _ui.value.state == ReceiverState.PLAYING) hideOverlay() else stop("Stopped")
             }
@@ -517,6 +749,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                         .setMimeType(mime)
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .setLanguage("und")
+                        .setId(EXTERNAL_SUBTITLE_ID)
                         .build(),
                 ),
             )
@@ -530,6 +763,8 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
         reconnectJob?.cancel()
         reconnectAttempts = 0
         earlyEndRetries = 0
+        cancelSkip()
+        subtitleDelay.delayMs = 0
         TvLog.log("queue", "Start #${cursor.index} \"${item.title}\" at $startPositionMs ms")
         _ui.update {
             it.copy(
@@ -542,6 +777,10 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 warning = null,
                 lastMessage = null,
                 subtitlesEnabled = if (item.subtitleUrl != null) subtitlesWanted else null,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                subtitleStyle = it.subtitleStyle.copy(delayMs = 0),
+                menuRow = null,
             )
         }
         if (item.type == MediaType.IMAGE) {
@@ -551,8 +790,11 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
                 player.clearMediaItems()
             }
         } else {
+            // Track picks belong to the previous file; language preferences stay.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
             applySubtitlePreference()
             player.repeatMode = Player.REPEAT_MODE_OFF
+            if (startPositionMs > 0) seekGuard.onSeek(startPositionMs) else seekGuard.cancel()
             player.setMediaItem(mediaItemFor(item), startPositionMs.coerceAtLeast(0))
             player.prepare()
             player.playWhenReady = true
@@ -633,7 +875,16 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
     }
 
     private companion object {
-        const val SEEK_STEP_MS = 10_000L
+        /** Quick presses of ◀ ▶ within this time add up to one jump. */
+        const val SKIP_SETTLE_MS = 350L
+        /** Longer than the pause before a held key starts repeating. */
+        const val SKIP_NO_RELEASE_MS = 900L
+        const val EXTERNAL_SUBTITLE_ID = "castlite-subtitles"
+        const val PREF_SUBTITLE_SIZE = "subtitle_size"
+        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        val SKIP_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+        )
         const val EARLY_END_RETRIES = 2
         const val OVERLAY_TIMEOUT_MS = 4_000L
         const val RECONNECTING = "Reconnecting to your phone…"
@@ -647,7 +898,7 @@ class PlaybackEngine(context: Context, private val scope: CoroutineScope) {
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_NEXT,
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
-            KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+            KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
         )
     }
 }

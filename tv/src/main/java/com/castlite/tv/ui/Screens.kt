@@ -418,7 +418,9 @@ private fun PlaybackOverlay(ui: TvUiState) {
                 .padding(start = SafeH, end = SafeH, bottom = SafeV, top = 80.dp),
         ) {
             ui.warning?.let { Warning(it); Spacer(Modifier.height(16.dp)) }
-            ProgressBar(ui.positionMs, ui.durationMs)
+            ui.scrubMs?.let { ScrubTarget(it, it - ui.positionMs); Spacer(Modifier.height(16.dp)) }
+            ui.menuRow?.let { PlaybackMenu(ui, it); Spacer(Modifier.height(20.dp)) }
+            ProgressBar(ui.scrubMs ?: ui.positionMs, ui.durationMs)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -432,11 +434,9 @@ private fun PlaybackOverlay(ui: TvUiState) {
                 Spacer(Modifier.weight(1f))
                 Hint("OK", "play / pause")
                 Spacer(Modifier.width(20.dp))
-                Hint("◀ ▶", "10 s")
-                if (ui.subtitlesEnabled != null) {
-                    Spacer(Modifier.width(20.dp))
-                    Hint("CC", if (ui.subtitlesEnabled) "subtitles on" else "subtitles off")
-                }
+                Hint("◀ ▶", "skip · hold = faster")
+                Spacer(Modifier.width(20.dp))
+                Hint("▼", if (ui.audioTracks.size > 1 || ui.subtitleTracks.isNotEmpty()) "audio, subtitles, speed" else "speed")
                 Spacer(Modifier.width(20.dp))
                 Hint("BACK", "stop")
             }
@@ -478,7 +478,9 @@ fun AudioScreen(ui: TvUiState) {
                 )
                 Spacer(Modifier.height(40.dp))
                 ui.warning?.let { Warning(it); Spacer(Modifier.height(16.dp)) }
-                ProgressBar(ui.positionMs, ui.durationMs)
+                ui.scrubMs?.let { ScrubTarget(it, it - ui.positionMs); Spacer(Modifier.height(16.dp)) }
+                ui.menuRow?.let { PlaybackMenu(ui, it); Spacer(Modifier.height(20.dp)) }
+                ProgressBar(ui.scrubMs ?: ui.positionMs, ui.durationMs)
                 Spacer(Modifier.height(12.dp))
                 Row {
                     Text(fmt(ui.positionMs), fontSize = 18.sp, color = TvPalette.TextSecondary, fontFamily = FontFamily.Monospace)
@@ -489,7 +491,9 @@ fun AudioScreen(ui: TvUiState) {
                 Row {
                     Hint("OK", if (ui.isPlaying) "pause" else "play")
                     Spacer(Modifier.width(24.dp))
-                    Hint("◀ ▶", "10 s")
+                    Hint("◀ ▶", "skip · hold = faster")
+                    Spacer(Modifier.width(24.dp))
+                    Hint("▼", "speed")
                     Spacer(Modifier.width(24.dp))
                     Hint("CH ▲▼", "track")
                 }
@@ -757,7 +761,7 @@ private fun Spinner(size: Dp = 64.dp) {
     }
 }
 
-private fun fmt(ms: Long): String {
+internal fun fmt(ms: Long): String {
     if (ms <= 0) return "0:00"
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)

@@ -1,6 +1,7 @@
 package com.castlite.tv.playback
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.media3.common.Player
 import androidx.media3.test.utils.robolectric.RobolectricUtil
@@ -10,6 +11,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.castlite.protocol.Command
 import com.castlite.protocol.MediaType
 import com.castlite.protocol.QueueItem
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackKind
 import com.castlite.protocol.TunnelClient
 import com.castlite.protocol.TunnelServer
 import fi.iki.elonen.NanoHTTPD
@@ -19,6 +22,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -99,13 +103,112 @@ class PlaybackEngineSeekTest {
         assertEquals(80_000, engine.player.currentPosition)
         assertEquals(80_000, engine.ui.value.positionMs)
 
-        engine.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)) // +10 s on the remote
-        awaitReady()
-        assertEquals(90_000, engine.player.currentPosition)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals("shown while the key is down", 90_000L, engine.ui.value.scrubMs)
+        awaitPosition(90_000)
 
-        engine.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)) // -10 s
-        awaitReady()
-        assertEquals(80_000, engine.player.currentPosition)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        awaitPosition(80_000)
+        assertNull(engine.ui.value.scrubMs)
+    }
+
+    @Test fun holdingTheKeyMakesOneBigJump() {
+        play(serve("seek.mp4"))
+        engine.pause()
+        var t = SystemClock.uptimeMillis()
+        val down = t
+        repeat(40) { i -> engine.handleKey(KeyEvent(down, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, i)); t += 50 }
+        val target = engine.ui.value.scrubMs!!
+        assertTrue("held 2 s: $target", target > 90_000)
+        assertEquals("the video waits for the release", 0L, engine.player.currentPosition)
+        engine.handleKey(KeyEvent(down, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        awaitPosition(target)
+    }
+
+    @Test fun backCancelsASkip() {
+        play(serve("seek.mp4"))
+        engine.pause()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(engine.handleKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertNull(engine.ui.value.scrubMs)
+        assertEquals(0L, engine.player.currentPosition)
+        assertNotNull("still playing the video", engine.ui.value.item)
+    }
+
+    private fun press(keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        engine.handleKey(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        engine.handleKey(KeyEvent(now, now + 60, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+
+    private fun awaitPosition(ms: Long) = RobolectricUtil.runMainLooperUntil {
+        engine.player.currentPosition in ms..ms + 1_500 && engine.player.playbackState == Player.STATE_READY
+    }
+
+    // ---- Languages, subtitles, speed (tracks.mkv: English + Urdu, both as sound and subtitles) ----
+
+    private fun cues() = engine.player.currentCues.cues.joinToString { it.text.toString() }
+
+    @Test fun audioLanguagesAndBuiltInSubtitlesCanBeChosen() {
+        play(serve("tracks.mkv"))
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.audioTracks.size == 2 }
+        val ui = engine.ui.value
+        assertEquals(listOf("English · Mono", "Urdu · Mono"), ui.audioTracks.map { it.label })
+        assertEquals(listOf("English", "Urdu"), ui.subtitleTracks.map { it.label })
+        assertEquals("built-in subtitles start switched off", false, ui.subtitlesEnabled)
+
+        engine.execute(Command.SelectTrack(TrackKind.AUDIO, ui.audioTracks[1].id), "phone")
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.audioTracks[1].selected }
+        assertFalse(engine.ui.value.audioTracks[0].selected)
+
+        engine.execute(Command.SetSubtitles(true), "phone")
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.subtitleTracks[0].selected }
+        engine.execute(Command.SelectTrack(TrackKind.SUBTITLES, ui.subtitleTracks[1].id), "phone")
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.subtitleTracks[1].selected }
+        engine.execute(Command.SetSubtitles(false), "phone")
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.subtitleTracks.none { it.selected } }
+        assertEquals(engine.ui.value.subtitleTracks, engine.status().subtitleTracks)
+    }
+
+    @Test fun subtitleTimingCanBeShifted() {
+        play(serve("tracks.mkv")) // "Hello" is shown from 2.0 to 4.0 s
+        engine.pause()
+        engine.setSubtitles(true)
+        engine.seekTo(3_000)
+        RobolectricUtil.runMainLooperUntil { cues() == "Hello" }
+        engine.setSubtitleStyle(SubtitleStyle(delayMs = 1_500)) // now 3.5 to 5.5 s
+        engine.seekTo(3_010)
+        RobolectricUtil.runMainLooperUntil { cues() == "" }
+        engine.seekTo(4_800)
+        RobolectricUtil.runMainLooperUntil { cues() == "Hello" }
+        engine.setSubtitleStyle(SubtitleStyle(delayMs = -1_500)) // now 0.5 to 2.5 s
+        engine.seekTo(1_000)
+        RobolectricUtil.runMainLooperUntil { cues() == "Hello" }
+    }
+
+    @Test fun speedAndTheRemotesMenu() {
+        play(serve("tracks.mkv"))
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.audioTracks.size == 2 }
+        engine.execute(Command.SetSpeed(1.5f), "phone")
+        assertEquals(1.5f, engine.player.playbackParameters.speed)
+        assertEquals(1.5f, engine.status().speed)
+
+        press(KeyEvent.KEYCODE_DPAD_DOWN) // opens the menu on "Audio"
+        assertEquals(MenuRow.AUDIO, engine.ui.value.menuRow)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        RobolectricUtil.runMainLooperUntil { engine.ui.value.audioTracks[1].selected }
+        assertNull("◀ ▶ change the value, they don't skip", engine.ui.value.scrubMs)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(MenuRow.SUBTITLES, engine.ui.value.menuRow)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(MenuRow.SPEED, engine.ui.value.menuRow)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(1.25f, engine.status().speed)
+        press(KeyEvent.KEYCODE_BACK)
+        assertNull(engine.ui.value.menuRow)
+        assertNotNull(engine.ui.value.item)
+        engine.stop()
+        assertEquals("the next cast is normal speed", 1f, engine.status().speed)
     }
 
     @Test fun seekBeyondTheBufferFetchesThatPartOfTheFile() {

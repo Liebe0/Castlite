@@ -45,7 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.castlite.phone.cast.CastManager
 import com.castlite.phone.data.PowerChecks
+import com.castlite.phone.ui.components.SeekPreview
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.castlite.phone.ui.screens.DevicesActions
 import com.castlite.phone.ui.screens.DevicesScreen
@@ -203,6 +205,7 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
 
                 Screen.PLAYER -> {
                     val session = state.session
+                    val sleepTimer by CastManager.sleepTimer.collectAsStateWithLifecycle()
                     if (session != null) {
                         NowPlayingScreen(
                             session = session,
@@ -219,7 +222,13 @@ fun CastLiteRoot(vm: MainViewModel = viewModel()) {
                                 retry = vm::retry,
                                 cycleRepeat = vm::cycleRepeat,
                                 setSubtitles = vm::setSubtitles,
+                                selectTrack = { kind, track -> CastManager.selectTrack(kind, track.id) },
+                                setSubtitleStyle = CastManager::setSubtitleStyle,
+                                setSpeed = CastManager::setSpeed,
+                                setSleepTimer = CastManager::setSleepTimer,
                             ),
+                            sleepTimer = sleepTimer,
+                            preview = { media, at -> SeekPreview(vm.previews, media, at) },
                         )
                     }
                 }

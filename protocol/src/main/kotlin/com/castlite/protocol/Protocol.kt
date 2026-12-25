@@ -21,7 +21,7 @@ object ReceiverProtocol {
     const val PORT = 8766
 
     /** Bumped when features are added; fields added later always have defaults. */
-    const val API_VERSION = 2
+    const val API_VERSION = 3
 
     /** DNS-SD service type the TV advertises over mDNS (NSD). */
     const val NSD_SERVICE_TYPE = "_castlite._tcp"
@@ -76,6 +76,31 @@ data class SlideshowOptions(
     val music: Boolean = false,
 )
 
+/** The kinds of track a video can have several of. */
+@Serializable
+enum class TrackKind { AUDIO, SUBTITLES }
+
+/** One audio language or subtitle track of the current video. */
+@Serializable
+data class TrackInfo(val id: String, val label: String, val selected: Boolean = false)
+
+/** How subtitles look and when they appear. */
+@Serializable
+data class SubtitleStyle(
+    /** 100 = normal size. */
+    val sizePercent: Int = 100,
+    /** Positive = subtitles appear later, negative = earlier. Applies to the current video. */
+    val delayMs: Long = 0,
+) {
+    fun coerced() = SubtitleStyle(sizePercent.coerceIn(MIN_SIZE, MAX_SIZE), delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS))
+
+    companion object {
+        const val MIN_SIZE = 50
+        const val MAX_SIZE = 250
+        const val MAX_DELAY_MS = 60_000L
+    }
+}
+
 /** Commands the phone sends. The JSON "action" field selects the type. */
 @Serializable
 sealed interface Command {
@@ -118,6 +143,20 @@ sealed interface Command {
     @Serializable
     @SerialName("subtitles")
     data class SetSubtitles(val enabled: Boolean) : Command
+
+    /** Pick an audio language or subtitle track by [TrackInfo.id]. */
+    @Serializable
+    @SerialName("track")
+    data class SelectTrack(val kind: TrackKind, val id: String) : Command
+
+    @Serializable
+    @SerialName("subtitleStyle")
+    data class SetSubtitleStyle(val style: SubtitleStyle) : Command
+
+    /** Playback speed, 0.25 to 3 (1 = normal). The pitch of voices stays the same. */
+    @Serializable
+    @SerialName("speed")
+    data class SetSpeed(val speed: Float) : Command
 }
 
 @Serializable
@@ -143,6 +182,12 @@ data class ReceiverStatus(
     val subtitlesEnabled: Boolean? = null,
     /** True while the TV shows the phone's screen (mirroring). */
     val mirroring: Boolean = false,
+    /** Audio languages / subtitle tracks of the current video (empty if there's nothing to choose). */
+    val audioTracks: List<TrackInfo> = emptyList(),
+    val subtitleTracks: List<TrackInfo> = emptyList(),
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    /** Playback speed; null from TV apps older than 1.2 (which can't change it). */
+    val speed: Float? = null,
 )
 
 /**

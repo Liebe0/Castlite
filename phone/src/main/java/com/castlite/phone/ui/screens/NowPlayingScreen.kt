@@ -6,6 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,12 +37,17 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ClosedCaptionDisabled
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import com.castlite.protocol.RepeatMode
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackInfo
+import com.castlite.protocol.TrackKind
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +74,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.castlite.phone.cast.CastSession
 import com.castlite.phone.cast.PlayerState
+import com.castlite.phone.cast.SleepTimer
+import com.castlite.phone.media.CastMedia
 import com.castlite.phone.media.MediaKind
 import com.castlite.phone.ui.components.AppCard
 import com.castlite.phone.ui.components.AppSlider
@@ -92,10 +103,25 @@ data class PlayerActions(
     val retry: () -> Unit = {},
     val cycleRepeat: () -> Unit = {},
     val setSubtitles: (Boolean) -> Unit = {},
+    val selectTrack: (TrackKind, TrackInfo) -> Unit = { _, _ -> },
+    val setSubtitleStyle: (SubtitleStyle) -> Unit = {},
+    val setSpeed: (Float) -> Unit = {},
+    val setSleepTimer: (SleepTimer?) -> Unit = {},
 )
 
+/** [preview] draws the picture above the seek bar while dragging it to the given time. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NowPlayingScreen(session: CastSession, slideDurationMs: Long, actions: PlayerActions) {
+fun NowPlayingScreen(
+    session: CastSession,
+    slideDurationMs: Long,
+    actions: PlayerActions,
+    sleepTimer: SleepTimer? = null,
+    preview: (@Composable (CastMedia, Long) -> Unit)? = null,
+) {
+    var tracksDialog by remember { mutableStateOf(false) }
+    var speedDialog by remember { mutableStateOf(false) }
+    var sleepDialog by remember { mutableStateOf(false) }
     val status = session.status
     val media = session.current
     val accent = session.device.protocol.color
@@ -204,6 +230,7 @@ fun NowPlayingScreen(session: CastSession, slideDurationMs: Long, actions: Playe
                     positionMs = smoothPosition(status.positionMs, status.durationMs, status.state == PlayerState.PLAYING),
                     durationMs = status.durationMs,
                     onSeek = actions.seekTo,
+                    preview = if (preview != null && media != null && media.kind == MediaKind.VIDEO && !media.isRemote) ({ at -> preview(media, at) }) else null,
                 )
             }
 
@@ -240,14 +267,26 @@ fun NowPlayingScreen(session: CastSession, slideDurationMs: Long, actions: Playe
             }
 
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SmallChip(Icons.Filled.Stop, "Stop casting", onClick = actions.stop)
-                status.subtitlesEnabled?.let { on ->
-                    Spacer(Modifier.width(8.dp))
+                val on = status.subtitlesEnabled
+                if (status.audioTracks.size > 1 || status.subtitleTracks.isNotEmpty()) {
+                    SmallChip(if (on == true) Icons.Filled.ClosedCaption else Icons.Filled.ClosedCaptionDisabled, "Audio & subtitles") { tracksDialog = true }
+                } else if (on != null) {
                     SmallChip(if (on) Icons.Filled.ClosedCaption else Icons.Filled.ClosedCaptionDisabled, if (on) "Subtitles on" else "Subtitles off") {
                         actions.setSubtitles(!on)
                     }
                 }
+                if (media?.kind != MediaKind.IMAGE) {
+                    status.speed?.let { speed ->
+                        SmallChip(Icons.Filled.Speed, if (speed == 1f) "Speed" else speedLabel(speed)) { speedDialog = true }
+                    }
+                }
+                SmallChip(Icons.Filled.Bedtime, sleepLabel(sleepTimer, System.currentTimeMillis())) { sleepDialog = true }
             }
 
             Spacer(Modifier.height(20.dp))
@@ -299,14 +338,28 @@ fun NowPlayingScreen(session: CastSession, slideDurationMs: Long, actions: Playe
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    if (tracksDialog) TracksDialog(status, actions) { tracksDialog = false }
+    if (speedDialog) SpeedDialog(status.speed ?: 1f, actions.setSpeed) { speedDialog = false }
+    if (sleepDialog) {
+        SleepDialog(sleepTimer, media?.id, media?.kind == MediaKind.IMAGE, System.currentTimeMillis(), actions.setSleepTimer) { sleepDialog = false }
+    }
 }
 
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, preview: (@Composable (Long) -> Unit)? = null) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     Column {
+        if (dragging && preview != null) {
+            // Follows the finger, but stays inside the screen.
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                val width = 176.dp
+                val x = (maxWidth * dragValue - width / 2).coerceIn(0.dp, maxWidth - width)
+                Box(Modifier.offset(x = x).width(width)) { preview((dragValue * durationMs).toLong()) }
+            }
+        }
         AppSlider(
             value = if (dragging) dragValue else fraction,
             onValueChange = { dragging = true; dragValue = it },

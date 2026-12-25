@@ -17,6 +17,8 @@ import com.castlite.protocol.ReceiverClient
 import com.castlite.protocol.ReceiverException
 import com.castlite.protocol.ReceiverState
 import com.castlite.protocol.ReceiverStatus
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,6 +81,9 @@ class ReceiverCastController(
     override suspend fun jumpTo(index: Int) = send(Command.JumpTo(index))
     override suspend fun setRepeat(mode: RepeatMode) = send(Command.SetRepeat(mode))
     override suspend fun setSubtitles(enabled: Boolean) = send(Command.SetSubtitles(enabled))
+    override suspend fun selectTrack(kind: TrackKind, id: String) = send(Command.SelectTrack(kind, id))
+    override suspend fun setSubtitleStyle(style: SubtitleStyle) = send(Command.SetSubtitleStyle(style))
+    override suspend fun setSpeed(speed: Float) = send(Command.SetSpeed(speed))
 
     override fun release() {
         pollJob?.cancel()
@@ -140,5 +145,9 @@ class ReceiverCastController(
         error = error,
         repeat = repeat,
         subtitlesEnabled = subtitlesEnabled,
+        audioTracks = audioTracks,
+        subtitleTracks = subtitleTracks,
+        subtitleStyle = subtitleStyle,
+        speed = speed,
     )
 }

@@ -13,6 +13,8 @@ import com.castlite.phone.net.WakeOnLan
 import com.castlite.protocol.ReceiverClient
 import com.castlite.protocol.RepeatMode
 import com.castlite.protocol.SlideshowOptions
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackKind
 import kotlinx.coroutines.withContext
 import com.castlite.phone.media.CastMedia
 import com.castlite.phone.media.MediaLibrary
@@ -197,6 +199,35 @@ object CastManager {
     fun cycleRepeat() = setRepeat(RepeatMode.entries[(_repeat.value.ordinal + 1) % RepeatMode.entries.size])
 
     fun setSubtitles(enabled: Boolean) = command { setSubtitles(enabled) }
+    fun selectTrack(kind: TrackKind, id: String) = command { selectTrack(kind, id) }
+    fun setSubtitleStyle(style: SubtitleStyle) = command { setSubtitleStyle(style) }
+
+    /** All TVs, so they stay together. */
+    fun setSpeed(speed: Float) = command(allTvs = true) { setSpeed(speed) }
+
+    // ---- Sleep timer --------------------------------------------------------------------
+
+    private val _sleepTimer = MutableStateFlow<SleepTimer?>(null)
+    val sleepTimer: StateFlow<SleepTimer?> = _sleepTimer.asStateFlow()
+    private var sleepJob: Job? = null
+
+    /** Stops the TV after [timer]; null switches the timer off. */
+    fun setSleepTimer(timer: SleepTimer?) {
+        sleepJob?.cancel()
+        _sleepTimer.value = timer
+        if (timer == null) return
+        Diag.log("cast", "Sleep timer: $timer")
+        sleepJob = scope.launch {
+            when (timer) {
+                is SleepTimer.At -> delay((timer.timeMs - System.currentTimeMillis()).coerceAtLeast(0))
+                is SleepTimer.AfterCurrent -> _session.first { s -> s == null || timer.isDue(s.current?.id, s.status) }
+            }
+            if (_session.value != null) {
+                emit("Sleep timer: stopped the TV")
+                stop()
+            }
+        }
+    }
 
     fun setMac(device: CastDevice, mac: String?) {
         val updated = if (mac.isNullOrBlank()) _macs.value - device.id else _macs.value + (device.id to mac)
@@ -427,6 +458,10 @@ object CastManager {
     fun stop() = endSession(stopTv = true)
 
     private fun endSession(stopTv: Boolean) {
+        if (_sleepTimer.value != null) {
+            _sleepTimer.value = null
+            sleepJob?.cancel()
+        }
         val all = listOfNotNull(controller) + extraControllers
         releaseController()
         _session.value = null

@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import com.castlite.protocol.MediaType
 import com.castlite.protocol.ReceiverState
 import com.castlite.tv.ReceiverRuntime
@@ -50,7 +51,7 @@ fun ReceiverApp(vm: ReceiverViewModel) {
                 onFailed = vm.engine::onImageFailed,
             )
             item.type == MediaType.AUDIO -> AudioScreen(ui)
-            else -> VideoScreen(ui) { PlayerSurface(vm) }
+            else -> VideoScreen(ui) { PlayerSurface(vm, ui.subtitleStyle.sizePercent) }
         }
         if (!mirror.active && item != null && ui.state == ReceiverState.ERROR) {
             ErrorOverlay(ui.error ?: "Something went wrong", hasNext = ui.index + 1 < ui.count)
@@ -82,7 +83,7 @@ private fun MirrorSurface(modifier: Modifier) {
 /** ExoPlayer's video surface; all controls are drawn in Compose on top of it. */
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(vm: ReceiverViewModel) {
+private fun PlayerSurface(vm: ReceiverViewModel, subtitleSizePercent: Int) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -93,8 +94,11 @@ private fun PlayerSurface(vm: ReceiverViewModel) {
                 setShutterBackgroundColor(android.graphics.Color.BLACK)
                 setKeepContentOnPlayerReset(false)
                 player = vm.engine.player
+                // Our size setting decides, not sizes written into the subtitle file.
+                subtitleView?.setApplyEmbeddedFontSizes(false)
             }
         },
+        update = { it.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSizePercent / 100f) },
         onRelease = { it.player = null },
     )
 }

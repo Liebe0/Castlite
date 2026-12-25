@@ -4,6 +4,8 @@ import com.castlite.phone.cast.dlna.DlnaController
 import com.castlite.phone.cast.googlecast.GoogleCastSupport
 import com.castlite.phone.cast.receiver.ReceiverCastController
 import com.castlite.protocol.RepeatMode
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
@@ -34,6 +36,11 @@ interface CastController {
 
     /** Show/hide subtitles; throws [CastException] if the TV can't switch them. */
     suspend fun setSubtitles(enabled: Boolean)
+
+    // Only the CastLite TV app can do these; other TVs use their own remote's menus.
+    suspend fun selectTrack(kind: TrackKind, id: String): Unit = throw CastException("${device.name} can't switch tracks from the phone")
+    suspend fun setSubtitleStyle(style: SubtitleStyle): Unit = throw CastException("${device.name} can't change subtitles from the phone")
+    suspend fun setSpeed(speed: Float): Unit = throw CastException("${device.name} can't change the speed from the phone")
 
     /** Stops polling and frees resources. Does not stop the TV. */
     fun release()

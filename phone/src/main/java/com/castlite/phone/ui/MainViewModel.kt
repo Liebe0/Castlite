@@ -21,6 +21,7 @@ import com.castlite.phone.media.CastMedia
 import com.castlite.phone.media.Compatibility
 import com.castlite.phone.media.MediaLibrary
 import com.castlite.phone.media.MediaResolver
+import com.castlite.phone.media.PreviewFrames
 import com.castlite.phone.media.TvSupport
 import com.castlite.phone.mirror.MirrorManager
 import com.castlite.phone.mirror.MirrorUiState
@@ -33,6 +34,7 @@ import com.castlite.phone.server.ServerState
 import com.castlite.protocol.RepeatMode
 import com.castlite.protocol.SlideshowOptions
 import com.castlite.updater.UpdateState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -313,6 +315,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSlideshow(options: SlideshowOptions) = CastManager.setSlideshow(options)
     fun cycleRepeat() = CastManager.cycleRepeat()
     fun setSubtitles(enabled: Boolean) = CastManager.setSubtitles(enabled)
+
+    /** Pictures for the seek bar. */
+    val previews = PreviewFrames(app)
+
+    override fun onCleared() {
+        CoroutineScope(Dispatchers.IO).launch { previews.close() }
+    }
     fun wakeSelected() = state.value.selectedDevice?.let { CastManager.wake(it) }
 
     // ---- Mirroring -----------------------------------------------------------------------

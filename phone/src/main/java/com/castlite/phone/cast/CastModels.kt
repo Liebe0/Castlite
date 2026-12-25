@@ -4,6 +4,8 @@ import com.castlite.phone.media.CastMedia
 import com.castlite.protocol.ReceiverProtocol
 import com.castlite.protocol.RepeatMode
 import com.castlite.protocol.SlideshowOptions
+import com.castlite.protocol.SubtitleStyle
+import com.castlite.protocol.TrackInfo
 import kotlinx.serialization.Serializable
 
 /** The ways CastLite can talk to a TV. Shown in the UI so you know which one is in use. */
@@ -77,6 +79,12 @@ data class PlaybackStatus(
     val repeat: RepeatMode = RepeatMode.OFF,
     /** null = the current item has no subtitles (or the TV can't switch them). */
     val subtitlesEnabled: Boolean? = null,
+    /** Audio languages / subtitle tracks inside the video, as reported by the CastLite TV app. */
+    val audioTracks: List<TrackInfo> = emptyList(),
+    val subtitleTracks: List<TrackInfo> = emptyList(),
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    /** null = this TV can't change the speed. */
+    val speed: Float? = null,
 ) {
     val isActive: Boolean get() = state == PlayerState.PLAYING || state == PlayerState.LOADING || state == PlayerState.CONNECTING
 }
